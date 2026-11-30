@@ -1,0 +1,47 @@
+# Sample non-secret configuration for Personal Multi-Agent AI Operating System.
+# Copy to <BASE_DATA_DIR>/config/runtime_config.yaml if customizing defaults.
+# NEVER put API keys, bot tokens, or BOX_TOKEN in this file.
+
+telegram_owner_id: null # Set via TELEGRAM_OWNER_ID Colab Secret or environment variable
+openrouter_base_url: "https://openrouter.ai/api/v1"
+caffeine_base_url: "https://inference.caffeine.ai"
+caffeine_default_model: "router"
+box_mcp_url: "https://mcp.box.simular.ai/mcp"
+
+request_timeout_seconds: 60.0
+task_timeout_seconds: 300.0
+max_retries: 2
+max_delegation_depth: 3
+max_agent_calls_per_task: 6
+default_task_token_budget: 40000
+
+provider_fallback_order:
+  - caffeine
+  - openrouter
+  - gemini
+
+agent_configs:
+  jarvis:
+    provider: caffeine
+    model: router
+    max_output_tokens: 2048
+    temperature: 0.2
+    max_steps: 8
+  stark:
+    provider: openrouter
+    model: openrouter/free
+    max_output_tokens: 3072
+    temperature: 0.1
+    max_steps: 6
+  friday:
+    provider: openrouter
+    model: openrouter/free
+    max_output_tokens: 2560
+    temperature: 0.2
+    max_steps: 6
+  bond:
+    provider: caffeine
+    model: router
+    max_output_tokens: 2560
+    temperature: 0.2
+    max_steps: 6
