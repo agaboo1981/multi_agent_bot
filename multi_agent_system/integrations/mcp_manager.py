@@ -124,13 +124,14 @@ class MCPManager:
                         ),
                     )
                     await stack.enter_async_context(http_client)
-                    read_stream, write_stream, _ = await stack.enter_async_context(
+                    streams = await stack.enter_async_context(
                         streamable_http_client(
                             state.config.url,
                             http_client=http_client,
                             terminate_on_close=True,
                         )
                     )
+                    read_stream, write_stream = streams[0], streams[1]
                 elif state.config.transport == "stdio":
                     if not state.config.command:
                         raise ValueError(f"MCP server '{name}' missing stdio command.")

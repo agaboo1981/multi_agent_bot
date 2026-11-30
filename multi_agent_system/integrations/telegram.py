@@ -606,13 +606,31 @@ class TelegramControlCentre:
         except Exception as exc:
             await self._send_safe_text(update.effective_message, f"❌ Box OAuth failed: {exc}")
 
+    async def _post_update_refresh(self) -> tuple[list[str], tuple[bool, str] | None]:
+        """Hot-reload Python modules, rebind live integration classes, and reconnect Box."""
+        from multi_agent_system.core.updater import hot_reload_modules
+        from multi_agent_system.integrations import box_mcp as _box_mod
+        from multi_agent_system.integrations import mcp_manager as _mcp_mod
+        from multi_agent_system.integrations import web_research as _web_mod
+
+        reloaded = hot_reload_modules()
+        self.orchestrator.mcp_manager.__class__ = _mcp_mod.MCPManager
+        self.orchestrator.box.__class__ = _box_mod.BoxMCPIntegration
+        self.orchestrator.web_research.__class__ = _web_mod.WebResearchAdapter
+        self.orchestrator.skills.discover_skills()
+
+        box_status: tuple[bool, str] | None = None
+        if self.orchestrator.box.auth_mode() != "unauthenticated":
+            box_status = await self.orchestrator.box.connect()
+        return reloaded, box_status
+
     async def handle_update(
         self, update: Update, context: ContextTypes.DEFAULT_TYPE
     ) -> None:
         """Pull codebase updates via Git into Drive repo and hot-reload modules."""
         if not await self._guard_owner(update):
             return
-        from multi_agent_system.core.updater import git_pull_update, hot_reload_modules
+        from multi_agent_system.core.updater import git_pull_update
 
         args = context.args or []
         repo_url = args[0].strip() if args else None
@@ -623,11 +641,15 @@ class TelegramControlCentre:
                 f"⚠️ {msg}\n\nTip: You can also send `pmas_update.tar.gz` directly in this chat to update live!",
             )
             return
-        reloaded = hot_reload_modules()
-        self.orchestrator.skills.discover_skills()
+        reloaded, box_status = await self._post_update_refresh()
+        box_line = (
+            f"\nBox: {'✅' if box_status[0] else '⚠️'} {box_status[1]}"
+            if box_status
+            else ""
+        )
         await self._send_safe_text(
             update.effective_message,
-            f"✅ Updated Drive codebase: {msg}\nReloaded {len(reloaded)} modules and refreshed skills.",
+            f"✅ Updated Drive codebase: {msg}\nReloaded {len(reloaded)} modules and refreshed skills.{box_line}",
         )
 
     async def handle_callback_query(
@@ -662,21 +684,22 @@ class TelegramControlCentre:
             self.orchestrator.files.validate_size(doc.file_size or 0)
             fname = doc.file_name or "upload.txt"
             if fname.endswith(".tar.gz") or fname.endswith(".tgz"):
-                from multi_agent_system.core.updater import (
-                    apply_tar_bundle_bytes,
-                    hot_reload_modules,
-                )
+                from multi_agent_system.core.updater import apply_tar_bundle_bytes
 
                 tg_file = await doc.get_file()
                 raw_bytes = bytes(await tg_file.download_as_bytearray())
                 updated_files = apply_tar_bundle_bytes(raw_bytes)
-                reloaded = hot_reload_modules()
-                self.orchestrator.skills.discover_skills()
+                reloaded, box_status = await self._post_update_refresh()
+                box_line = (
+                    f"\nBox: {'✅' if box_status[0] else '⚠️'} {box_status[1]}"
+                    if box_status
+                    else ""
+                )
                 await self._send_safe_text(
                     update.effective_message,
                     f"🚀 Over-the-air update applied!\n"
                     f"Updated {len(updated_files)} files on Drive, hot-reloaded {len(reloaded)} modules, "
-                    "and refreshed skills (zero .ipynb re-upload needed).",
+                    f"and refreshed skills (zero .ipynb re-upload needed).{box_line}",
                 )
                 return
 
