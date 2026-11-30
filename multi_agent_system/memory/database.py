@@ -250,6 +250,13 @@ class DatabaseManager:
                 created_at TEXT NOT NULL
             );
             """,
+            """
+            CREATE TABLE IF NOT EXISTS encrypted_secrets_vault (
+                secret_key TEXT PRIMARY KEY,
+                ciphertext TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            """,
         ]
         with self.transaction() as conn:
             for stmt in ddl_statements:

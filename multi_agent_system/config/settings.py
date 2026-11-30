@@ -46,14 +46,16 @@ class AgentModelConfig(BaseModel):
 
 
 class MCPServerConfig(BaseModel):
-    """Configuration for a registered MCP server."""
+    """Configuration for a registered MCP server (no raw secrets stored here)."""
 
     name: str
-    transport: str = "streamable_http"  # streamable_http | stdio
+    transport: str = "streamable_http"  # streamable_http | sse | stdio
     url: str | None = None
     command: str | None = None
     args: list[str] = Field(default_factory=list)
     headers: dict[str, str] = Field(default_factory=dict)
+    env_vars: dict[str, str] = Field(default_factory=dict)
+    auth_secret_key: str | None = None  # SecretManager key name attached as Bearer token
     enabled: bool = True
     require_auth: bool = False
     description: str = ""
@@ -168,6 +170,10 @@ class SystemSettings(BaseModel):
     @property
     def mcp_servers_config_path(self) -> Path:
         return self.config_dir / "mcp_servers.json"
+
+    @property
+    def connectors_config_path(self) -> Path:
+        return self.config_dir / "connectors.json"
 
     @property
     def box_oauth_tokens_path(self) -> Path:

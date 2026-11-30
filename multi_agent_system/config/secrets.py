@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import logging
 import os
 import re
-from typing import Iterable
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Iterable
 
 SECRET_ENV_KEYS = (
     "TELEGRAM_BOT_TOKEN",
@@ -200,3 +204,97 @@ class SecretManager:
         for handler in target.handlers:
             if not any(isinstance(f, SecretRedactingFilter) for f in handler.filters):
                 handler.addFilter(filt)
+
+    def _get_vault_fernet(self, vault_key_dir: Path | None = None) -> Any:
+        """Build a Fernet cipher derived from bot credentials or a Drive master key file."""
+        from cryptography.fernet import Fernet
+
+        bot_tok = self.get("TELEGRAM_BOT_TOKEN") or ""
+        owner_id = self.get("TELEGRAM_OWNER_ID") or ""
+        if bot_tok and owner_id:
+            digest = hashlib.pbkdf2_hmac(
+                "sha256",
+                f"{bot_tok}:{owner_id}".encode("utf-8"),
+                b"pmas_vault_salt_v1",
+                100_000,
+                dklen=32,
+            )
+            return Fernet(base64.urlsafe_b64encode(digest))
+
+        # Fallback to persisted master key file when bot/owner aren't configured (e.g. unit tests)
+        key_dir = vault_key_dir or Path.cwd()
+        key_file = key_dir / ".vault_key"
+        if key_file.exists():
+            raw_key = key_file.read_bytes().strip()
+        else:
+            raw_key = Fernet.generate_key()
+            key_file.parent.mkdir(parents=True, exist_ok=True)
+            key_file.write_bytes(raw_key)
+        return Fernet(raw_key)
+
+    def set_vault_secret(
+        self, db: Any, key: str, value: str, vault_key_dir: Path | None = None
+    ) -> str:
+        """Fernet-encrypt and persist an MCP/connector credential into Drive SQLite."""
+        clean_key = key.strip()
+        clean_val = value.strip()
+        if not clean_key or not clean_val:
+            raise ValueError("Both secret key name and non-empty value are required.")
+        fernet = self._get_vault_fernet(vault_key_dir or Path(db.db_path).parent)
+        ciphertext = fernet.encrypt(clean_val.encode("utf-8")).decode("ascii")
+        now = datetime.now(timezone.utc).isoformat()
+        db.execute(
+            """
+            INSERT INTO encrypted_secrets_vault (secret_key, ciphertext, updated_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(secret_key) DO UPDATE SET
+                ciphertext = excluded.ciphertext,
+                updated_at = excluded.updated_at;
+            """,
+            (clean_key, ciphertext, now),
+        )
+        db.checkpoint()
+        self.set_runtime_secret(clean_key, clean_val)
+        return clean_key
+
+    def load_vault_secrets(
+        self, db: Any, vault_key_dir: Path | None = None
+    ) -> list[str]:
+        """Load and decrypt all dynamically saved secrets from SQLite vault."""
+        rows = db.fetchall("SELECT secret_key, ciphertext FROM encrypted_secrets_vault")
+        if not rows:
+            return []
+        fernet = self._get_vault_fernet(vault_key_dir or Path(db.db_path).parent)
+        loaded: list[str] = []
+        for row in rows:
+            k = row["secret_key"]
+            try:
+                val = fernet.decrypt(row["ciphertext"].encode("ascii")).decode("utf-8")
+                # Only populate if not already overridden by Colab Secrets / env var
+                if not self.get(k):
+                    self.set_runtime_secret(k, val)
+                else:
+                    # Ensure value is still protected from redaction
+                    if k != "TELEGRAM_OWNER_ID" and len(val) >= 6:
+                        self._protected_values.add(val)
+                loaded.append(k)
+            except Exception as exc:
+                logging.getLogger(__name__).warning(
+                    "Could not decrypt vault secret '%s': %s", k, exc
+                )
+        return loaded
+
+    def delete_vault_secret(self, db: Any, key: str) -> bool:
+        """Delete a secret from the encrypted SQLite vault."""
+        cur = db.execute(
+            "DELETE FROM encrypted_secrets_vault WHERE secret_key = ?", (key.strip(),)
+        )
+        self._secrets.pop(key.strip(), None)
+        return cur.rowcount > 0
+
+    def list_vault_keys(self, db: Any) -> list[str]:
+        """Return only secret key names stored in the vault (never values)."""
+        rows = db.fetchall(
+            "SELECT secret_key FROM encrypted_secrets_vault ORDER BY secret_key"
+        )
+        return [r["secret_key"] for r in rows]

@@ -16,6 +16,13 @@ class JarvisAgent(BaseAgent):
         "file_read",
         "file_write",
         "load_skill",
+        "mcp_registry_search",
+        "mcp_install_or_connect",
+        "mcp_search_tools",
+        "mcp_list_tools",
+        "mcp_call_tool",
+        "connector_list",
+        "connector_call",
         "request_approval",
     }
     base_system_prompt = """You are JARVIS, the Main Coordinator of the Personal Multi-Agent AI Operating System.

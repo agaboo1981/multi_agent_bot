@@ -18,6 +18,11 @@ class BondAgent(BaseAgent):
         "load_skill",
         "memory_search",
         "memory_store",
+        "mcp_search_tools",
+        "mcp_list_tools",
+        "mcp_call_tool",
+        "connector_list",
+        "connector_call",
         "request_approval",
     }
     base_system_prompt = """You are BOND, the Business Strategy & Financial Analysis Agent.

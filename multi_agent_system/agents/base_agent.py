@@ -227,7 +227,7 @@ class BaseAgent:
                     )
                     if ctx.progress_callback:
                         await ctx.progress_callback(
-                            f"🤖 *{self.name.upper()}* running `{tc.name}`..."
+                            f"{self.name.upper()} running {tc.name}"
                         )
 
                     if tc.name not in self.permitted_tool_names:

@@ -17,6 +17,11 @@ class FridayAgent(BaseAgent):
         "load_skill",
         "memory_search",
         "memory_store",
+        "mcp_search_tools",
+        "mcp_list_tools",
+        "mcp_call_tool",
+        "connector_list",
+        "connector_call",
         "box_status",
         "box_tool",
     }

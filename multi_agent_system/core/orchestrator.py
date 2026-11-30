@@ -29,6 +29,8 @@ from multi_agent_system.execution.python_runner import PythonRunner
 from multi_agent_system.execution.shell_runner import ShellRunner
 from multi_agent_system.files.file_manager import FileManager
 from multi_agent_system.integrations.box_mcp import BoxMCPIntegration
+from multi_agent_system.integrations.connectors import ConnectorManager
+from multi_agent_system.integrations.mcp_catalog import MCPCatalog
 from multi_agent_system.integrations.mcp_manager import MCPManager
 from multi_agent_system.integrations.web_research import WebResearchAdapter
 from multi_agent_system.memory.database import DatabaseManager
@@ -52,6 +54,7 @@ class Orchestrator:
         self.settings = settings
         self.secrets = secrets
         self.db = db
+        self.secrets.load_vault_secrets(db)
 
         self.memory = SQLiteMemoryManager(db=db, secrets=secrets)
         self.permissions = PermissionManager(db=db)
@@ -65,7 +68,9 @@ class Orchestrator:
             search_api_key=secrets.get("SEARCH_API_KEY"),
             exa_api_key=secrets.get("EXA_API_KEY"),
         )
-        self.mcp_manager = MCPManager(settings=settings)
+        self.mcp_manager = MCPManager(settings=settings, secrets=secrets, db=db)
+        self.mcp_catalog = MCPCatalog(settings=settings, mcp_manager=self.mcp_manager)
+        self.connectors = ConnectorManager(settings=settings, secrets=secrets)
         self.box = BoxMCPIntegration(
             settings=settings, secrets=secrets, mcp_manager=self.mcp_manager
         )
@@ -282,6 +287,76 @@ class Orchestrator:
         async def _mcp_list_handler(args: dict[str, Any], ctx: ExecutionContext) -> str:
             statuses = self.mcp_manager.list_server_statuses()
             return json.dumps(statuses, indent=2)
+
+        async def _mcp_registry_search_handler(args: dict[str, Any], ctx: ExecutionContext) -> str:
+            query = str(args.get("query", "")).strip()
+            limit = int(args.get("limit", 6))
+            res = await self.mcp_catalog.search_global_registries(query=query, limit=limit)
+            return json.dumps(res, indent=2)
+
+        async def _mcp_install_or_connect_handler(args: dict[str, Any], ctx: ExecutionContext) -> str:
+            raw_json = args.get("mcp_json")
+            catalog_id = str(args.get("catalog_id") or "").strip()
+            url = str(args.get("url") or "").strip()
+            name = str(args.get("name") or catalog_id or "custom_mcp").strip()
+            auth_secret_key = args.get("auth_secret_key")
+            if raw_json:
+                cfgs = self.mcp_manager.import_mcp_json(str(raw_json))
+                results = []
+                for cfg in cfgs:
+                    ok, msg = await self.mcp_manager.connect_server(cfg.name)
+                    results.append({"name": cfg.name, "connected": ok, "status": msg})
+                return json.dumps(results, indent=2)
+            if catalog_id and catalog_id.lower() in self.mcp_catalog.builtin:
+                cfg = self.mcp_catalog.install_from_catalog(catalog_id)
+                ok, msg = await self.mcp_manager.connect_server(cfg.name)
+                return json.dumps(
+                    {
+                        "name": cfg.name,
+                        "transport": cfg.transport,
+                        "connected": ok,
+                        "status": msg,
+                        "required_secrets": self.mcp_catalog.builtin[cfg.name].required_secrets,
+                    },
+                    indent=2,
+                )
+            if url:
+                cfg = self.mcp_catalog.install_remote_url(
+                    name=name, url=url, auth_secret_key=auth_secret_key
+                )
+                ok, msg = await self.mcp_manager.connect_server(cfg.name)
+                return json.dumps(
+                    {"name": cfg.name, "transport": cfg.transport, "connected": ok, "status": msg},
+                    indent=2,
+                )
+            return "Provide catalog_id, url, or mcp_json."
+
+        async def _mcp_search_tools_handler(args: dict[str, Any], ctx: ExecutionContext) -> str:
+            query = str(args.get("query", "")).strip()
+            limit = int(args.get("limit", 12))
+            hits = self.mcp_manager.search_tools(query=query, limit=limit)
+            return json.dumps(
+                [
+                    {
+                        "server": t.server_name,
+                        "tool": t.name,
+                        "description": t.description,
+                        "input_schema": t.input_schema,
+                    }
+                    for t in hits
+                ],
+                indent=2,
+            )
+
+        async def _connector_list_handler(args: dict[str, Any], ctx: ExecutionContext) -> str:
+            return json.dumps(self.connectors.list_connectors(), indent=2)
+
+        async def _connector_call_handler(args: dict[str, Any], ctx: ExecutionContext) -> str:
+            cname = str(args.get("connector_name", "")).strip()
+            action = str(args.get("action", "")).strip()
+            params = args.get("params") or {}
+            res = await self.connectors.call_connector(cname, action, params)
+            return json.dumps(res, indent=2)
 
         async def _mcp_call_handler(args: dict[str, Any], ctx: ExecutionContext) -> str:
             server = str(args.get("server_name", "")).strip()
@@ -542,6 +617,77 @@ class Orchestrator:
             ),
             ToolBinding(
                 definition=ToolDefinition(
+                    name="mcp_registry_search",
+                    description="Search built-in MCP catalog + global Official MCP Registry and Smithery for any MCP server.",
+                    parameters_schema={
+                        "type": "object",
+                        "properties": {
+                            "query": {"type": "string"},
+                            "limit": {"type": "integer", "default": 6},
+                        },
+                        "required": ["query"],
+                    },
+                ),
+                handler=_mcp_registry_search_handler,
+            ),
+            ToolBinding(
+                definition=ToolDefinition(
+                    name="mcp_install_or_connect",
+                    description="Install and connect an MCP server by catalog_id, remote HTTP/SSE url, or mcpServers JSON.",
+                    parameters_schema={
+                        "type": "object",
+                        "properties": {
+                            "catalog_id": {"type": "string"},
+                            "name": {"type": "string"},
+                            "url": {"type": "string"},
+                            "auth_secret_key": {"type": "string"},
+                            "mcp_json": {"type": "string"},
+                        },
+                    },
+                ),
+                handler=_mcp_install_or_connect_handler,
+            ),
+            ToolBinding(
+                definition=ToolDefinition(
+                    name="mcp_search_tools",
+                    description="Two-stage discovery: search tools and schemas across all connected MCP servers by keyword.",
+                    parameters_schema={
+                        "type": "object",
+                        "properties": {
+                            "query": {"type": "string"},
+                            "limit": {"type": "integer", "default": 12},
+                        },
+                        "required": ["query"],
+                    },
+                ),
+                handler=_mcp_search_tools_handler,
+            ),
+            ToolBinding(
+                definition=ToolDefinition(
+                    name="connector_list",
+                    description="List all direct API/Webhook connectors (GitHub, Notion, Slack, Airtable, Google Workspace, custom) and their auth status.",
+                    parameters_schema={"type": "object", "properties": {}},
+                ),
+                handler=_connector_list_handler,
+            ),
+            ToolBinding(
+                definition=ToolDefinition(
+                    name="connector_call",
+                    description="Invoke an action on a configured REST/Webhook connector.",
+                    parameters_schema={
+                        "type": "object",
+                        "properties": {
+                            "connector_name": {"type": "string"},
+                            "action": {"type": "string"},
+                            "params": {"type": "object"},
+                        },
+                        "required": ["connector_name", "action"],
+                    },
+                ),
+                handler=_connector_call_handler,
+            ),
+            ToolBinding(
+                definition=ToolDefinition(
                     name="mcp_call_tool",
                     description="Invoke a dynamically discovered tool on any connected MCP server.",
                     parameters_schema={
@@ -665,7 +811,7 @@ class Orchestrator:
         )
         if ctx.progress_callback:
             await ctx.progress_callback(
-                f"🔀 *{from_agent.upper()}* delegated to *{target.upper()}*..."
+                f"{from_agent.upper()} delegated to {target.upper()}"
             )
 
         child_ctx = ExecutionContext(
@@ -825,7 +971,7 @@ class Orchestrator:
             fallbacks: list[str] = []
 
             if progress_callback:
-                await progress_callback("1/4 🔎 *FRIDAY* researching market & sources...")
+                await progress_callback("1/4 FRIDAY researching market & sources")
             friday_res = await self.delegate(
                 "jarvis",
                 "friday",
@@ -839,7 +985,7 @@ class Orchestrator:
                 raise asyncio.CancelledError()
 
             if progress_callback:
-                await progress_callback("2/4 💼 *BOND* evaluating commercial viability & strategy...")
+                await progress_callback("2/4 BOND evaluating commercial viability & strategy")
             bond_res = await self.delegate(
                 "jarvis",
                 "bond",
@@ -856,7 +1002,7 @@ class Orchestrator:
                 raise asyncio.CancelledError()
 
             if progress_callback:
-                await progress_callback("3/4 🛠️ *STARK* reviewing technical feasibility & architecture...")
+                await progress_callback("3/4 STARK reviewing technical feasibility & architecture")
             stark_res = await self.delegate(
                 "jarvis",
                 "stark",
@@ -874,7 +1020,7 @@ class Orchestrator:
                 raise asyncio.CancelledError()
 
             if progress_callback:
-                await progress_callback("4/4 🧠 *JARVIS* synthesizing executive brief...")
+                await progress_callback("4/4 JARVIS synthesizing executive brief")
             synthesis_prompt = (
                 f"Combine these specialist reports for the owner's objective:\n{objective}\n\n"
                 f"=== FRIDAY (Research) ===\n{friday_res.summary}\n\n"

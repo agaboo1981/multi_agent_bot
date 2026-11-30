@@ -708,3 +708,148 @@ async def test_15_secret_protection_and_execution_isolation(tmp_path: Path, monk
             apply_tar_bundle_bytes(bad_buf.getvalue(), repo_dir=tmp_path)
     finally:
         db.close()
+
+
+# 16. Telegram Markdown-to-HTML renderer & Grok-style expandable thought bubble
+def test_16_telegram_html_renderer_and_expandable_thought_bubble() -> None:
+    from multi_agent_system.integrations.telegram_renderer import (
+        format_expandable_thoughts,
+        markdown_to_telegram_html,
+    )
+
+    sample = (
+        "## Summary\n"
+        "**hello world** and *italic text* with `snake_case_var` and 1 < 2.\n"
+        "- item one\n"
+        "- [Simular](https://box.simular.ai)\n"
+        "```python\nprint('<b>ok</b>')\n```"
+    )
+    rendered = markdown_to_telegram_html(sample)
+    assert "<b>Summary</b>" in rendered
+    assert "<b>hello world</b>" in rendered
+    assert "<i>italic text</i>" in rendered
+    assert "<code>snake_case_var</code>" in rendered
+    assert "1 &lt; 2" in rendered
+    assert "• item one" in rendered
+    assert '<a href="https://box.simular.ai">Simular</a>' in rendered
+    assert '<pre><code class="language-python">print(&#x27;&lt;b&gt;ok&lt;/b&gt;&#x27;)</code></pre>' in rendered
+
+    live_thought = format_expandable_thoughts(
+        ["JARVIS delegated to FRIDAY", "FRIDAY running web_search"],
+        active_status="FRIDAY running web_search",
+        collapsed=False,
+    )
+    assert "<blockquote expandable>" in live_thought
+    assert "💭 <b>Thinking</b>" in live_thought
+
+    done_thought = format_expandable_thoughts(
+        ["JARVIS delegated to FRIDAY", "FRIDAY running web_search"],
+        collapsed=True,
+    )
+    assert "<blockquote expandable>💭 <b>Thought process (2 steps)</b>" in done_thought
+
+
+# 17. Encrypted SQLite Secret Vault & Telegram secret message auto-deletion
+@pytest.mark.asyncio
+async def test_17_encrypted_secret_vault_and_auto_delete(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    settings, secrets, db = _make_env(tmp_path, monkeypatch)
+    try:
+        orch = Orchestrator(settings, secrets, db)
+        tg = TelegramControlCentre(orch)
+
+        deleted_flag = {"called": False}
+
+        async def _fake_delete() -> None:
+            deleted_flag["called"] = True
+
+        upd, ctx, replies, _ = _make_fake_tg_update(
+            123456789, args=["auth", "GITHUB_TOKEN", "ghp_super_secret_token_12345"]
+        )
+        upd.effective_message.delete = _fake_delete
+        await tg.handle_mcp(upd, ctx)
+
+        assert deleted_flag["called"] is True
+        assert "ghp_super_secret_token" not in replies[0]
+        assert "GITHUB_TOKEN" in secrets.list_vault_keys(db)
+
+        # Ensure DB stores ciphertext, NOT plaintext secret
+        row = db.fetchone(
+            "SELECT ciphertext FROM encrypted_secrets_vault WHERE secret_key = ?",
+            ("GITHUB_TOKEN",),
+        )
+        assert row is not None
+        assert "ghp_super_secret_token" not in row["ciphertext"]
+
+        # Reload in a fresh SecretManager instance (simulating Colab restart)
+        fresh_secrets = SecretManager(load_env_file=False)
+        loaded = fresh_secrets.load_vault_secrets(db)
+        assert "GITHUB_TOKEN" in loaded
+        assert fresh_secrets.get("GITHUB_TOKEN") == "ghp_super_secret_token_12345"
+    finally:
+        db.close()
+
+
+# 18. Universal MCP Hub (stdio, sse, streamable_http, JSON import, catalog, tool search) & Connectors
+@pytest.mark.asyncio
+async def test_18_universal_mcp_hub_catalog_and_connectors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    settings, secrets, db = _make_env(tmp_path, monkeypatch)
+    try:
+        orch = Orchestrator(settings, secrets, db)
+
+        # 1. Import Claude/Cursor mcpServers JSON with mixed transports + inline secret extraction
+        claude_json = json.dumps(
+            {
+                "mcpServers": {
+                    "github": {
+                        "command": "npx",
+                        "args": ["-y", "@modelcontextprotocol/server-github"],
+                        "env": {"GITHUB_PERSONAL_ACCESS_TOKEN": "ghp_inline_secret_99999"},
+                    },
+                    "remote_sse": {
+                        "url": "https://example.invalid/sse",
+                    },
+                }
+            }
+        )
+        imported = orch.mcp_manager.import_mcp_json(claude_json)
+        assert {c.name for c in imported} == {"github", "remote_sse"}
+        assert orch.mcp_manager.servers["github"].config.transport == "stdio"
+        assert orch.mcp_manager.servers["remote_sse"].config.transport == "sse"
+
+        # Inline secret was moved to encrypted vault and NOT written plaintext to mcp_servers.json
+        raw_disk_cfg = settings.mcp_servers_config_path.read_text(encoding="utf-8")
+        assert "ghp_inline_secret_99999" not in raw_disk_cfg
+        assert secrets.get("GITHUB_PERSONAL_ACCESS_TOKEN") == "ghp_inline_secret_99999"
+
+        # 2. Catalog lookup & installation
+        hits = orch.mcp_catalog.search_builtin("postgres")
+        assert any(h.id == "postgres" for h in hits)
+        pg_cfg = orch.mcp_catalog.install_from_catalog("postgres")
+        assert pg_cfg.transport == "stdio"
+
+        # 3. Two-stage tool search across 100+ tools
+        from multi_agent_system.integrations.mcp_manager import MCPToolInfo
+
+        orch.mcp_manager.servers["github"].connected = True
+        orch.mcp_manager.servers["github"].tools = {
+            "create_issue": MCPToolInfo("github", "create_issue", "Create a GitHub issue in a repository"),
+            "list_pull_requests": MCPToolInfo("github", "list_pull_requests", "List PRs"),
+        }
+        found = orch.mcp_manager.search_tools("issue repository", limit=5)
+        assert found and found[0].name == "create_issue"
+
+        # 4. Connector Manager custom REST connector & built-in list
+        from multi_agent_system.integrations.connectors import ConnectorConfig
+
+        orch.connectors.register_connector(
+            ConnectorConfig(
+                name="my_webhook",
+                kind="webhook",
+                base_url="https://httpbin.org/post",
+                description="Test webhook",
+            )
+        )
+        conn_names = {c["name"] for c in orch.connectors.list_connectors()}
+        assert {"github", "notion", "slack", "airtable", "google_workspace", "my_webhook"}.issubset(conn_names)
+    finally:
+        db.close()

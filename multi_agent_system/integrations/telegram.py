@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
+import time
 from pathlib import Path
 from typing import Any
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram.constants import ChatAction, ParseMode
 from telegram.ext import (
     Application,
     CallbackQueryHandler,
@@ -22,6 +25,12 @@ from multi_agent_system.agents.base_agent import AgentExecutionResult
 from multi_agent_system.core.orchestrator import Orchestrator
 from multi_agent_system.core.permissions import ApprovalRequest
 from multi_agent_system.core.task_manager import TaskRecord, TaskStatus
+from multi_agent_system.integrations.telegram_renderer import (
+    format_expandable_thoughts,
+    markdown_to_telegram_html,
+    split_text_chunks,
+    strip_markdown_fallback,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -30,21 +39,7 @@ TELEGRAM_CHUNK_SIZE = 3800
 
 def split_telegram_message(text: str, chunk_size: int = TELEGRAM_CHUNK_SIZE) -> list[str]:
     """Split long outputs cleanly for Telegram's 4096-character limit."""
-    if not text:
-        return ["(empty response)"]
-    if len(text) <= chunk_size:
-        return [text]
-    chunks: list[str] = []
-    remaining = text
-    while len(remaining) > chunk_size:
-        split_at = remaining.rfind("\n", 0, chunk_size)
-        if split_at <= 0:
-            split_at = chunk_size
-        chunks.append(remaining[:split_at])
-        remaining = remaining[split_at:].lstrip("\n")
-    if remaining:
-        chunks.append(remaining)
-    return chunks
+    return split_text_chunks(text, chunk_size=chunk_size)
 
 
 class TelegramControlCentre:
@@ -95,13 +90,58 @@ class TelegramControlCentre:
         reply_target: Any,
         text: str,
         reply_markup: InlineKeyboardMarkup | None = None,
-    ) -> None:
-        """Redact any secrets and send text split within Telegram limits."""
-        safe = self.secrets.redact(text)
-        chunks = split_telegram_message(safe)
+        already_html: bool = False,
+    ) -> Any:
+        """Redact secrets, convert Markdown to Telegram HTML, and fall back safely if needed."""
+        safe_raw = self.secrets.redact(text)
+        rendered = safe_raw if already_html else markdown_to_telegram_html(safe_raw)
+        chunks = split_telegram_message(rendered)
+        last_msg = None
         for idx, chunk in enumerate(chunks):
             markup = reply_markup if idx == len(chunks) - 1 else None
-            await reply_target.reply_text(chunk, reply_markup=markup)
+            try:
+                last_msg = await reply_target.reply_text(
+                    chunk,
+                    parse_mode=ParseMode.HTML,
+                    disable_web_page_preview=True,
+                    reply_markup=markup,
+                )
+            except TypeError:
+                # Support minimal test fakes whose reply_text only accepts (msg, **kwargs) or (msg)
+                last_msg = await reply_target.reply_text(strip_markdown_fallback(safe_raw))
+                break
+            except Exception as exc:
+                logger.debug("HTML send failed (%s); falling back to plaintext.", exc)
+                for p_chunk in split_telegram_message(strip_markdown_fallback(safe_raw)):
+                    last_msg = await reply_target.reply_text(p_chunk, reply_markup=markup)
+                break
+        return last_msg
+
+    async def _edit_safe_html(
+        self,
+        message_obj: Any,
+        html_text: str,
+        fallback_raw: str,
+    ) -> None:
+        """Edit an existing Telegram message in place with HTML fallback protection."""
+        safe_html = self.secrets.redact(html_text)
+        if len(safe_html) > TELEGRAM_CHUNK_SIZE:
+            safe_html = safe_html[: TELEGRAM_CHUNK_SIZE - 40] + "\n...</blockquote>" if "<blockquote" in safe_html else safe_html[:TELEGRAM_CHUNK_SIZE]
+        try:
+            await message_obj.edit_text(
+                safe_html,
+                parse_mode=ParseMode.HTML,
+                disable_web_page_preview=True,
+            )
+        except Exception as exc:
+            if "message is not modified" in str(exc).lower():
+                return
+            try:
+                await message_obj.edit_text(
+                    strip_markdown_fallback(self.secrets.redact(fallback_raw))[:TELEGRAM_CHUNK_SIZE]
+                )
+            except Exception:
+                pass
 
     async def _notify_owner_approval(self, req: ApprovalRequest) -> None:
         """Send an interactive approval prompt to the owner over Telegram."""
@@ -109,11 +149,11 @@ class TelegramControlCentre:
             return
         safe_desc = self.secrets.redact(req.description)
         text = (
-            f"🛡️ OWNER APPROVAL REQUIRED\n"
+            f"🛡️ **OWNER APPROVAL REQUIRED**\n"
             f"Approval ID: `{req.approval_id}`\n"
             f"Task ID: `{req.task_id}`\n"
-            f"Agent: {req.agent_name.upper()}\n"
-            f"Operation: {req.operation_type}\n"
+            f"Agent: **{req.agent_name.upper()}**\n"
+            f"Operation: `{req.operation_type}`\n"
             f"Details: {safe_desc}\n\n"
             f"Approve with `/approve {req.approval_id}` or reject with `/reject {req.approval_id}`."
         )
@@ -131,7 +171,8 @@ class TelegramControlCentre:
         )
         await self.application.bot.send_message(
             chat_id=self._owner_chat_id,
-            text=self.secrets.redact(text),
+            text=markdown_to_telegram_html(self.secrets.redact(text)),
+            parse_mode=ParseMode.HTML,
             reply_markup=keyboard,
         )
 
@@ -165,25 +206,26 @@ class TelegramControlCentre:
         if not await self._guard_owner(update):
             return
         text = (
-            "📖 Control Centre Commands\n"
+            "📖 **Control Centre Commands**\n"
             "/start — System dashboard & health\n"
             "/help — Command reference\n"
             "/agents — List Jarvis, Stark, Friday, Bond & their models\n"
             "/status — Tasks, providers, Box MCP, and token usage\n"
             "/models [agent provider model] — Inspect or update agent models\n"
-            "/switch <agent> — Switch default chat agent (jarvis|stark|friday|bond)\n"
-            "/task <instruction> — Run a tracked background task\n"
-            "/team <objective> — Run multi-agent team pipeline (Jarvis->Friday->Bond->Stark->Jarvis)\n"
-            "/memory <search|list|delete|update> ... — Inspect/manage SQLite memory\n"
-            "/files [list|get <name>] — List or download Drive files\n"
-            "/skills [list|info <name>|add <name> <md>] — Manage SKILL.md skills\n"
-            "/approve <approval_id> — Approve sensitive operation\n"
-            "/reject <approval_id> — Reject sensitive operation\n"
-            "/cancel <task_id> — Cancel running or paused task\n"
-            "/box_auth [callback_url] — Start or complete Box OAuth flow in Colab\n"
-            "/update [git_repo_url] — Pull updates from Git or upload pmas_update.tar.gz (no .ipynb re-upload!)\n\n"
-            "Shortcuts: prefix any message with `@stark`, `@friday`, `@bond`, or `@jarvis`. "
-            "Upload any PDF/DOCX/CSV/XLSX/TXT/MD file (or pmas_update.tar.gz) directly in chat."
+            "/switch `<agent>` — Switch default chat agent\n"
+            "/task `<instruction>` — Run a tracked task\n"
+            "/team `<objective>` — Run multi-agent team pipeline\n"
+            "/mcp `[list|search|add|connect|remove|tools|auth]` — Universal MCP Hub\n"
+            "/connectors `[list|add|auth|call]` — Direct REST & Webhook Connectors\n"
+            "/memory `<search|list|delete|update>` — Inspect/manage SQLite memory\n"
+            "/files `[list|get <name>]` — List or download Drive files\n"
+            "/skills `[list|info <name>|add <name> <md>]` — Manage SKILL.md skills\n"
+            "/approve `<id>` / `/reject <id>` — Approve or reject sensitive actions\n"
+            "/cancel `<task_id>` — Cancel running or paused task\n"
+            "/box_auth `[callback_url]` — Start or complete Box OAuth flow\n"
+            "/update `[git_repo_url]` — Pull updates from Git or upload `.tar.gz`\n\n"
+            "Shortcuts: prefix any message with `@stark`, `@friday`, `@bond`, or `@jarvis`, "
+            "or paste a `{\"mcpServers\": ...}` JSON block to auto-connect MCP servers."
         )
         await self._send_safe_text(update.effective_message, text)
 
@@ -310,19 +352,25 @@ class TelegramControlCentre:
         reply_target: Any,
         task: TaskRecord,
         result: AgentExecutionResult,
+        thought_bubble: Any = None,
     ) -> None:
         lines: list[str] = []
         if result.fallback_notices:
             lines.append("\n".join(result.fallback_notices))
         header = (
-            f"{'✅' if result.success else '⚠️'} [{task.task_id}] "
-            f"{result.agent_name.upper()} ({task.status.value}, {result.token_usage.total_tokens} tokens)"
+            f"{'✅' if result.success else '⚠️'} **[{task.task_id}]** "
+            f"**{result.agent_name.upper()}** ({task.status.value}, {result.token_usage.total_tokens} tokens)"
         )
         lines.append(header)
         lines.append(result.summary)
         if result.sources:
-            lines.append("\nSources:\n" + "\n".join(f"- {s}" for s in result.sources[:10]))
-        await self._send_safe_text(reply_target, "\n\n".join(lines))
+            lines.append("**Sources:**\n" + "\n".join(f"- {s}" for s in result.sources[:10]))
+        body_md = "\n\n".join(lines)
+
+        if thought_bubble is not None:
+            await thought_bubble.finalize(body_md)
+        else:
+            await self._send_safe_text(reply_target, body_md)
 
         # Automatically return generated documents back through Telegram
         for artifact_path in result.artifacts:
@@ -333,6 +381,82 @@ class TelegramControlCentre:
                         await reply_target.reply_document(document=f, filename=p.name)
                 except Exception as exc:
                     logger.warning("Failed sending artifact %s: %s", p, exc)
+
+    def _create_thought_bubble(self, reply_target: Any, initial_label: str = "Thinking...") -> Any:
+        """Create a Grok-style single live-edited <blockquote expandable> thought bubble."""
+        tg = self
+
+        class _LiveThoughtBubble:
+            def __init__(self) -> None:
+                self.steps: list[str] = []
+                self.status_msg: Any = None
+                self._last_edit: float = 0.0
+                self._typing_task: asyncio.Task[None] | None = None
+                self._closed = False
+
+            async def start(self) -> None:
+                # Only send an editable placeholder if reply_target supports live message editing (real Telegram)
+                if tg.application is not None and tg._owner_chat_id is not None:
+                    self._typing_task = asyncio.create_task(self._typing_loop())
+                    try:
+                        self.status_msg = await reply_target.reply_text(
+                            format_expandable_thoughts([], active_status=initial_label),
+                            parse_mode=ParseMode.HTML,
+                        )
+                        self._last_edit = time.monotonic()
+                    except Exception:
+                        self.status_msg = None
+
+            async def _typing_loop(self) -> None:
+                while not self._closed and tg.application and tg._owner_chat_id:
+                    try:
+                        await tg.application.bot.send_chat_action(
+                            chat_id=tg._owner_chat_id, action=ChatAction.TYPING
+                        )
+                    except Exception:
+                        pass
+                    await asyncio.sleep(4.0)
+
+            async def push_step(self, step_text: str) -> None:
+                clean = tg.secrets.redact(step_text.strip())
+                if clean:
+                    self.steps.append(clean)
+                if self.status_msg is None or not hasattr(self.status_msg, "edit_text"):
+                    return
+                now = time.monotonic()
+                if now - self._last_edit < 0.8:
+                    return
+                self._last_edit = now
+                html_txt = format_expandable_thoughts(
+                    self.steps, active_status=clean, collapsed=False
+                )
+                await tg._edit_safe_html(self.status_msg, html_txt, clean)
+
+            async def finalize(self, final_markdown: str) -> None:
+                self._closed = True
+                if self._typing_task is not None:
+                    self._typing_task.cancel()
+                    try:
+                        await self._typing_task
+                    except asyncio.CancelledError:
+                        pass
+
+                safe_md = tg.secrets.redact(final_markdown)
+                body_html = markdown_to_telegram_html(safe_md)
+                thought_html = format_expandable_thoughts(
+                    self.steps, collapsed=True
+                )
+                combined_html = f"{thought_html}\n\n{body_html}" if thought_html else body_html
+
+                if self.status_msg is not None and hasattr(self.status_msg, "edit_text"):
+                    chunks = split_telegram_message(combined_html)
+                    await tg._edit_safe_html(self.status_msg, chunks[0], safe_md)
+                    for extra_chunk in chunks[1:]:
+                        await tg._send_safe_text(reply_target, extra_chunk, already_html=True)
+                else:
+                    await tg._send_safe_text(reply_target, safe_md)
+
+        return _LiveThoughtBubble()
 
     async def handle_task(
         self, update: Update, context: ContextTypes.DEFAULT_TYPE
@@ -361,20 +485,19 @@ class TelegramControlCentre:
             )
             return
 
-        await self._send_safe_text(
-            update.effective_message,
-            f"🚀 Starting team task: {objective[:150]}...",
+        bubble = self._create_thought_bubble(
+            update.effective_message, initial_label="Coordinating team pipeline..."
         )
-
-        async def _progress(msg: str) -> None:
-            await self._send_safe_text(update.effective_message, msg)
+        await bubble.start()
 
         task, result = await self.orchestrator.run_team_task(
             objective=objective,
             user_id=update.effective_user.id if update.effective_user else None,
-            progress_callback=_progress,
+            progress_callback=bubble.push_step,
         )
-        await self._send_task_result(update.effective_message, task, result)
+        await self._send_task_result(
+            update.effective_message, task, result, thought_bubble=bubble
+        )
 
     async def handle_memory(
         self, update: Update, context: ContextTypes.DEFAULT_TYPE
@@ -621,6 +744,8 @@ class TelegramControlCentre:
         from multi_agent_system.core.updater import hot_reload_modules
         from multi_agent_system.files import file_manager as _fm_mod
         from multi_agent_system.integrations import box_mcp as _box_mod
+        from multi_agent_system.integrations import connectors as _conn_mod
+        from multi_agent_system.integrations import mcp_catalog as _cat_mod
         from multi_agent_system.integrations import mcp_manager as _mcp_mod
         from multi_agent_system.integrations import telegram as _tg_mod
         from multi_agent_system.integrations import web_research as _web_mod
@@ -637,8 +762,11 @@ class TelegramControlCentre:
         orch.files.__class__ = _fm_mod.FileManager
         orch.skills.__class__ = _sm_mod.SkillManager
         orch.mcp_manager.__class__ = _mcp_mod.MCPManager
+        orch.mcp_catalog.__class__ = _cat_mod.MCPCatalog
+        orch.connectors.__class__ = _conn_mod.ConnectorManager
         orch.box.__class__ = _box_mod.BoxMCPIntegration
         orch.web_research.__class__ = _web_mod.WebResearchAdapter
+        orch.secrets.load_vault_secrets(orch.db)
 
         # Rebuild tool registry and re-instantiate agent personas with updated prompts/tools
         orch.tool_registry = orch._build_tool_registry()
@@ -695,6 +823,217 @@ class TelegramControlCentre:
         await self._send_safe_text(
             update.effective_message,
             f"✅ Updated Drive codebase: {msg}\nReloaded {len(reloaded)} modules and refreshed skills.{box_line}",
+        )
+
+    async def _delete_secret_message(self, update: Update) -> None:
+        """Delete user's secret-containing Telegram message so credentials never sit in chat."""
+        if update.effective_message and hasattr(update.effective_message, "delete"):
+            try:
+                await update.effective_message.delete()
+            except Exception:
+                pass
+
+    async def handle_mcp(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        """Universal MCP Hub command: list, search global registries, add, connect, auth, tools."""
+        if not await self._guard_owner(update):
+            return
+        args = context.args or []
+        sub = args[0].lower() if args else "list"
+        mgr = self.orchestrator.mcp_manager
+        cat = self.orchestrator.mcp_catalog
+
+        if sub == "list":
+            statuses = mgr.list_server_statuses()
+            srv_lines = [
+                f"• **{s['name']}** (`{s['transport']}`) — {'✅ Connected' if s['connected'] else '⚠️ ' + s['status']} ({s['tool_count']} tools)"
+                for s in statuses
+            ] or ["(none)"]
+            cat_ids = ", ".join(f"`{k}`" for k in sorted(cat.builtin))
+            await self._send_safe_text(
+                update.effective_message,
+                "🔌 **Registered MCP Servers**\n"
+                + "\n".join(srv_lines)
+                + f"\n\n**1-Click Built-in Catalog:** {cat_ids}\n"
+                + "Use `/mcp search <query>`, `/mcp add <catalog_id_or_url>`, `/mcp auth <KEY> <VALUE>`, or paste `{\"mcpServers\": ...}` JSON.",
+            )
+            return
+
+        if sub == "search" and len(args) >= 2:
+            query = " ".join(args[1:]).strip()
+            res = await cat.search_global_registries(query, limit=6)
+            lines = [f"🔎 **Global MCP Search:** `{query}`"]
+            if res["builtin_matches"]:
+                lines.append("\n**Built-in 1-Click Catalog:**")
+                for b in res["builtin_matches"]:
+                    req = f" (needs: {', '.join(b['required_secrets'])})" if b["required_secrets"] else ""
+                    lines.append(f"• `{b['id']}` — {b['description']}{req}")
+            if res["global_registry_matches"]:
+                lines.append("\n**Official MCP Registry & Smithery:**")
+                for r in res["global_registry_matches"]:
+                    loc = r.get("url") or r.get("package") or ""
+                    lines.append(f"• **{r['name']}** (`{r['source']}`, `{r['transport']}`): {r['description']} `{loc}`")
+            if not res["builtin_matches"] and not res["global_registry_matches"]:
+                lines.append("No matching MCP servers found.")
+            await self._send_safe_text(update.effective_message, "\n".join(lines))
+            return
+
+        if sub == "add" and len(args) >= 2:
+            raw_rest = " ".join(args[1:]).strip()
+            try:
+                if raw_rest.startswith("{"):
+                    cfgs = mgr.import_mcp_json(raw_rest)
+                    results = []
+                    for cfg in cfgs:
+                        ok, msg = await mgr.connect_server(cfg.name)
+                        results.append(f"• `{cfg.name}` ({cfg.transport}): {'✅' if ok else '⚠️'} {msg}")
+                    await self._send_safe_text(
+                        update.effective_message, "Imported MCP config:\n" + "\n".join(results)
+                    )
+                elif len(args) >= 3 and args[2].startswith(("http://", "https://")):
+                    name, url = args[1], args[2]
+                    auth_key = args[3] if len(args) >= 4 else None
+                    cfg = cat.install_remote_url(name, url, auth_secret_key=auth_key)
+                    ok, msg = await mgr.connect_server(cfg.name)
+                    await self._send_safe_text(
+                        update.effective_message,
+                        f"Registered `{cfg.name}` (`{cfg.transport}`): {'✅' if ok else '⚠️'} {msg}",
+                    )
+                else:
+                    cfg = cat.install_from_catalog(args[1])
+                    ok, msg = await mgr.connect_server(cfg.name)
+                    req = cat.builtin[cfg.name].required_secrets
+                    hint = (
+                        f"\nSet credentials via: `/mcp auth {req[0]} <value>`"
+                        if (not ok and req)
+                        else ""
+                    )
+                    await self._send_safe_text(
+                        update.effective_message,
+                        f"Installed `{cfg.name}` (`{cfg.transport}`): {'✅' if ok else '⚠️'} {msg}{hint}",
+                    )
+            except Exception as exc:
+                await self._send_safe_text(update.effective_message, f"❌ Failed adding MCP: {exc}")
+            return
+
+        if sub == "connect" and len(args) >= 2:
+            name = args[1].strip().lower()
+            ok, msg = await (
+                self.orchestrator.box.connect() if name == "box" else mgr.connect_server(name)
+            )
+            await self._send_safe_text(
+                update.effective_message, f"{'✅' if ok else '⚠️'} `{name}`: {msg}"
+            )
+            return
+
+        if sub == "remove" and len(args) >= 2:
+            name = args[1].strip().lower()
+            await mgr.disconnect_server(name)
+            ok = mgr.remove_server(name)
+            await self._send_safe_text(
+                update.effective_message,
+                f"✅ Removed `{name}`." if ok else f"Server `{name}` not found.",
+            )
+            return
+
+        if sub == "tools":
+            q = " ".join(args[1:]).strip()
+            hits = mgr.search_tools(q, limit=20)
+            lines = [f"• `{t.server_name}.{t.name}` — {t.description[:100]}" for t in hits] or ["(no connected tools matched)"]
+            await self._send_safe_text(
+                update.effective_message, "🛠️ **MCP Tools**\n" + "\n".join(lines)
+            )
+            return
+
+        if sub == "auth" and len(args) >= 3:
+            key = args[1].strip()
+            val = " ".join(args[2:]).strip()
+            self.secrets.set_vault_secret(self.orchestrator.db, key, val)
+            await self._delete_secret_message(update)
+            await self._send_safe_text(
+                update.effective_message,
+                f"🔐 Saved `{key}` in encrypted Drive SQLite vault (your message was auto-deleted).",
+            )
+            return
+
+        await self._send_safe_text(
+            update.effective_message,
+            "Usage: `/mcp [list | search <q> | add <id|name url|json> | connect <name> | remove <name> | tools [q] | auth <KEY> <VALUE>]`",
+        )
+
+    async def handle_connectors(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        """Manage direct REST/OAuth/Webhook connectors from Telegram."""
+        if not await self._guard_owner(update):
+            return
+        args = context.args or []
+        sub = args[0].lower() if args else "list"
+        cm = self.orchestrator.connectors
+
+        if sub == "list":
+            items = cm.list_connectors()
+            lines = [
+                f"• **{c['name']}** (`{c['kind']}`) — {'✅ Ready' if c['configured'] else '⚠️ Needs `' + str(c['auth_secret_key']) + '`'}\n  Actions: {', '.join(c['actions']) or 'generic REST'}"
+                for c in items
+            ]
+            await self._send_safe_text(
+                update.effective_message,
+                "🔗 **API & Webhook Connectors**\n"
+                + "\n".join(lines)
+                + "\n\nUse `/connectors auth <KEY> <VALUE>`, `/connectors add <name> <base_url> [AUTH_KEY]`, or `/connectors call <name> <action> [json]`.",
+            )
+            return
+
+        if sub == "auth" and len(args) >= 3:
+            key = args[1].strip()
+            val = " ".join(args[2:]).strip()
+            self.secrets.set_vault_secret(self.orchestrator.db, key, val)
+            await self._delete_secret_message(update)
+            await self._send_safe_text(
+                update.effective_message,
+                f"🔐 Saved `{key}` in encrypted Drive SQLite vault (your message was auto-deleted).",
+            )
+            return
+
+        if sub == "add" and len(args) >= 3:
+            from multi_agent_system.integrations.connectors import ConnectorConfig
+
+            name, base_url = args[1], args[2]
+            auth_key = args[3] if len(args) >= 4 else None
+            cfg = cm.register_connector(
+                ConnectorConfig(
+                    name=name,
+                    kind="rest",
+                    base_url=base_url,
+                    auth_secret_key=auth_key,
+                    description=f"Custom REST/Webhook connector ({base_url})",
+                )
+            )
+            await self._send_safe_text(
+                update.effective_message,
+                f"✅ Registered connector `{cfg.name}` -> `{cfg.base_url}`",
+            )
+            return
+
+        if sub == "call" and len(args) >= 3:
+            cname, action = args[1], args[2]
+            raw_json = " ".join(args[3:]).strip() if len(args) >= 4 else "{}"
+            try:
+                params = json.loads(raw_json) if raw_json else {}
+                res = await cm.call_connector(cname, action, params)
+                await self._send_safe_text(
+                    update.effective_message,
+                    f"Connector `{cname}.{action}` (HTTP {res['status_code']}):\n```json\n{res['output'][:2500]}\n```",
+                )
+            except Exception as exc:
+                await self._send_safe_text(update.effective_message, f"❌ Connector call failed: {exc}")
+            return
+
+        await self._send_safe_text(
+            update.effective_message,
+            "Usage: `/connectors [list | auth <KEY> <VALUE> | add <name> <url> [KEY] | call <name> <action> [json]]`",
         )
 
     async def handle_callback_query(
@@ -783,6 +1122,25 @@ class TelegramControlCentre:
         if not text:
             return
 
+        # Auto-import pasted Claude/Cursor {"mcpServers": ...} JSON snippets directly in chat
+        if text.startswith("{") and '"mcpServers"' in text:
+            try:
+                cfgs = self.orchestrator.mcp_manager.import_mcp_json(text)
+                results = []
+                for cfg in cfgs:
+                    ok, msg = await self.orchestrator.mcp_manager.connect_server(cfg.name)
+                    results.append(f"• `{cfg.name}` (`{cfg.transport}`): {'✅' if ok else '⚠️'} {msg}")
+                await self._send_safe_text(
+                    update.effective_message,
+                    "🔌 **Auto-imported MCP config:**\n" + "\n".join(results),
+                )
+                return
+            except Exception as exc:
+                await self._send_safe_text(
+                    update.effective_message, f"❌ Invalid `mcpServers` JSON: {exc}"
+                )
+                return
+
         # Support direct addressing: @stark ..., @friday ..., @bond ..., @jarvis ...
         target_agent = self.active_agent
         cleaned_text = text
@@ -805,16 +1163,20 @@ class TelegramControlCentre:
         agent_name: str,
         user_id: int | None = None,
     ) -> None:
-        async def _progress(msg: str) -> None:
-            await self._send_safe_text(reply_target, msg)
+        bubble = self._create_thought_bubble(
+            reply_target, initial_label=f"{agent_name.upper()} is thinking..."
+        )
+        await bubble.start()
 
         task, result = await self.orchestrator.execute_task(
             instruction=instruction,
             agent_name=agent_name,
             user_id=user_id,
-            progress_callback=_progress,
+            progress_callback=bubble.push_step,
         )
-        await self._send_task_result(reply_target, task, result)
+        await self._send_task_result(
+            reply_target, task, result, thought_bubble=bubble
+        )
 
     def _register_handlers(self, app: Application) -> None:
         """Attach all command, callback, document, and text handlers."""
@@ -826,6 +1188,8 @@ class TelegramControlCentre:
         app.add_handler(CommandHandler("switch", self.handle_switch))
         app.add_handler(CommandHandler("task", self.handle_task))
         app.add_handler(CommandHandler("team", self.handle_team))
+        app.add_handler(CommandHandler("mcp", self.handle_mcp))
+        app.add_handler(CommandHandler("connectors", self.handle_connectors))
         app.add_handler(CommandHandler("memory", self.handle_memory))
         app.add_handler(CommandHandler("files", self.handle_files))
         app.add_handler(CommandHandler("skills", self.handle_skills))
