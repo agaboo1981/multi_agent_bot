@@ -607,21 +607,66 @@ class TelegramControlCentre:
             await self._send_safe_text(update.effective_message, f"❌ Box OAuth failed: {exc}")
 
     async def _post_update_refresh(self) -> tuple[list[str], tuple[bool, str] | None]:
-        """Hot-reload Python modules, rebind live integration classes, and reconnect Box."""
+        """Deep hot-reload: reload modules, rebind classes, rebuild tools/agents, and resync handlers."""
+        from multi_agent_system.agents import (
+            BondAgent,
+            FridayAgent,
+            JarvisAgent,
+            StarkAgent,
+        )
+        from multi_agent_system.core import model_gateway as _gw_mod
+        from multi_agent_system.core import orchestrator as _orch_mod
+        from multi_agent_system.core import permissions as _perm_mod
+        from multi_agent_system.core import task_manager as _tm_mod
         from multi_agent_system.core.updater import hot_reload_modules
+        from multi_agent_system.files import file_manager as _fm_mod
         from multi_agent_system.integrations import box_mcp as _box_mod
         from multi_agent_system.integrations import mcp_manager as _mcp_mod
+        from multi_agent_system.integrations import telegram as _tg_mod
         from multi_agent_system.integrations import web_research as _web_mod
+        from multi_agent_system.skills import skill_manager as _sm_mod
 
         reloaded = hot_reload_modules()
-        self.orchestrator.mcp_manager.__class__ = _mcp_mod.MCPManager
-        self.orchestrator.box.__class__ = _box_mod.BoxMCPIntegration
-        self.orchestrator.web_research.__class__ = _web_mod.WebResearchAdapter
-        self.orchestrator.skills.discover_skills()
+
+        orch = self.orchestrator
+        self.__class__ = _tg_mod.TelegramControlCentre
+        orch.__class__ = _orch_mod.Orchestrator
+        orch.gateway.__class__ = _gw_mod.ModelGateway
+        orch.permissions.__class__ = _perm_mod.PermissionManager
+        orch.tasks.__class__ = _tm_mod.TaskManager
+        orch.files.__class__ = _fm_mod.FileManager
+        orch.skills.__class__ = _sm_mod.SkillManager
+        orch.mcp_manager.__class__ = _mcp_mod.MCPManager
+        orch.box.__class__ = _box_mod.BoxMCPIntegration
+        orch.web_research.__class__ = _web_mod.WebResearchAdapter
+
+        # Rebuild tool registry and re-instantiate agent personas with updated prompts/tools
+        orch.tool_registry = orch._build_tool_registry()
+        orch.agents = {
+            "jarvis": JarvisAgent(
+                orch.gateway, orch.memory, orch.skills, orch.tasks, orch.permissions, orch.tool_registry
+            ),
+            "stark": StarkAgent(
+                orch.gateway, orch.memory, orch.skills, orch.tasks, orch.permissions, orch.tool_registry
+            ),
+            "friday": FridayAgent(
+                orch.gateway, orch.memory, orch.skills, orch.tasks, orch.permissions, orch.tool_registry
+            ),
+            "bond": BondAgent(
+                orch.gateway, orch.memory, orch.skills, orch.tasks, orch.permissions, orch.tool_registry
+            ),
+        }
+        orch.skills.discover_skills()
+
+        if self.application is not None:
+            self.application.handlers.clear()
+            self._register_handlers(self.application)
 
         box_status: tuple[bool, str] | None = None
-        if self.orchestrator.box.auth_mode() != "unauthenticated":
-            box_status = await self.orchestrator.box.connect()
+        if orch.box.auth_mode() != "unauthenticated" and not orch.box.is_connected():
+            box_status = await orch.box.connect()
+        elif orch.box.is_connected():
+            box_status = (True, f"Connected ({len(orch.box.get_discovered_tools())} tools)")
         return reloaded, box_status
 
     async def handle_update(
@@ -771,11 +816,8 @@ class TelegramControlCentre:
         )
         await self._send_task_result(reply_target, task, result)
 
-    def build_application(self) -> Application:
-        """Build and configure the python-telegram-bot Application."""
-        if not self.bot_token:
-            raise ValueError("TELEGRAM_BOT_TOKEN is not configured.")
-        app = Application.builder().token(self.bot_token).build()
+    def _register_handlers(self, app: Application) -> None:
+        """Attach all command, callback, document, and text handlers."""
         app.add_handler(CommandHandler("start", self.handle_start))
         app.add_handler(CommandHandler("help", self.handle_help))
         app.add_handler(CommandHandler("agents", self.handle_agents))
@@ -797,6 +839,13 @@ class TelegramControlCentre:
         app.add_handler(
             MessageHandler(filters.TEXT & ~filters.COMMAND, self.handle_text_message)
         )
+
+    def build_application(self) -> Application:
+        """Build and configure the python-telegram-bot Application."""
+        if not self.bot_token:
+            raise ValueError("TELEGRAM_BOT_TOKEN is not configured.")
+        app = Application.builder().token(self.bot_token).build()
+        self._register_handlers(app)
         self.application = app
         return app
 

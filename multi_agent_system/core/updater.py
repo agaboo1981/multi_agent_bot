@@ -85,12 +85,29 @@ def git_pull_update(
             "or run `/update <github_repo_url>`.",
         )
 
-    proc = subprocess.run(
-        ["git", "pull", "--ff-only"], cwd=str(target), capture_output=True, text=True
+    fetch = subprocess.run(
+        ["git", "fetch", "origin"], cwd=str(target), capture_output=True, text=True
     )
-    if proc.returncode != 0:
-        return False, f"git pull failed: {proc.stderr or proc.stdout}"
-    return True, (proc.stdout or "Already up to date.").strip()
+    if fetch.returncode != 0:
+        return False, f"git fetch failed: {fetch.stderr or fetch.stdout}"
+
+    reset = subprocess.run(
+        ["git", "reset", "--hard", "origin/main"],
+        cwd=str(target),
+        capture_output=True,
+        text=True,
+    )
+    if reset.returncode != 0:
+        return False, f"git reset failed: {reset.stderr or reset.stdout}"
+
+    log_proc = subprocess.run(
+        ["git", "log", "-1", "--oneline"],
+        cwd=str(target),
+        capture_output=True,
+        text=True,
+    )
+    head_info = (log_proc.stdout or "Updated to origin/main").strip()
+    return True, head_info
 
 
 def hot_reload_modules() -> list[str]:
