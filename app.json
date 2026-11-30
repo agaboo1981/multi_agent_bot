@@ -1,0 +1,54 @@
+{
+  "name": "personal-multi-agent-ai-os",
+  "description": "24/7 Personal Multi-Agent AI Operating System (Jarvis, Stark, Friday, Bond) with Telegram Control Centre, Simular Box MCP, Universal MCP Hub, and Encrypted Persistent Memory.",
+  "repository": "https://github.com/agaboo1981/multi_agent_bot",
+  "keywords": ["ai-agents", "telegram-bot", "mcp", "heroku", "python"],
+  "buildpacks": [
+    {
+      "url": "heroku/nodejs"
+    },
+    {
+      "url": "heroku/python"
+    }
+  ],
+  "formation": {
+    "worker": {
+      "quantity": 1,
+      "size": "eco"
+    }
+  },
+  "env": {
+    "TELEGRAM_BOT_TOKEN": {
+      "description": "Telegram Bot API token from @BotFather",
+      "required": true
+    },
+    "TELEGRAM_OWNER_ID": {
+      "description": "Numeric Telegram user ID of the authorized owner",
+      "required": true
+    },
+    "ANTHROPIC_AUTH_TOKEN": {
+      "description": "Caffeine inference token (https://inference.caffeine.ai)",
+      "required": false
+    },
+    "OPENROUTER_API_KEY": {
+      "description": "OpenRouter API key",
+      "required": false
+    },
+    "GEMINI_API_KEY": {
+      "description": "Google Gemini API key",
+      "required": false
+    },
+    "EXA_API_KEY": {
+      "description": "Exa web search API key",
+      "required": false
+    },
+    "BOX_TOKEN": {
+      "description": "Simular Box Personal Access Key (cb_...)",
+      "required": false
+    },
+    "GITHUB_BACKUP_TOKEN": {
+      "description": "Optional GitHub Personal Access Token (gist scope) for encrypted SQLite state persistence across Heroku dyno restarts",
+      "required": false
+    }
+  }
+}

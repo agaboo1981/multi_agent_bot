@@ -853,3 +853,37 @@ async def test_18_universal_mcp_hub_catalog_and_connectors(tmp_path: Path, monke
         assert {"github", "notion", "slack", "airtable", "google_workspace", "my_webhook"}.issubset(conn_names)
     finally:
         db.close()
+
+
+# 19. Heroku Ephemeral-Disk Encrypted CloudStateSync snapshot & restore
+def test_19_heroku_cloud_state_sync_encryption(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from multi_agent_system.memory.cloud_sync import CloudStateSync
+
+    src_dir = tmp_path / "dyno_1"
+    settings, secrets, db = _make_env(src_dir, monkeypatch)
+    orch = Orchestrator(settings, secrets, db)
+    orch.memory.set_preference("deploy_target", "heroku")
+    secrets.set_vault_secret(db, "NOTION_API_KEY", "secret_notion_abc123")
+    settings.save_runtime_config()
+    db.close()
+
+    sync1 = CloudStateSync(settings=settings, secrets=secrets)
+    encrypted_blob = sync1.pack_encrypted_snapshot()
+    # Ensure snapshot is encrypted (no plaintext secret or SQLite header visible)
+    assert b"secret_notion_abc123" not in encrypted_blob
+    assert b"SQLite format 3" not in encrypted_blob
+
+    # Simulate fresh wiped Heroku dyno directory
+    dst_dir = tmp_path / "dyno_2"
+    settings2 = SystemSettings.load_or_create(base_data_dir=dst_dir, secrets=secrets)
+    sync2 = CloudStateSync(settings=settings2, secrets=secrets)
+    restored_files = sync2.unpack_encrypted_snapshot(encrypted_blob)
+    assert "db/system_memory.sqlite3" in restored_files
+
+    db2 = DatabaseManager(settings2.db_path)
+    try:
+        orch2 = Orchestrator(settings2, secrets, db2)
+        assert orch2.memory.get_preference("deploy_target") == "heroku"
+        assert secrets.get("NOTION_API_KEY") == "secret_notion_abc123"
+    finally:
+        db2.close()

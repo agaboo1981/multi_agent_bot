@@ -223,6 +223,7 @@ class TelegramControlCentre:
             "/approve `<id>` / `/reject <id>` — Approve or reject sensitive actions\n"
             "/cancel `<task_id>` — Cancel running or paused task\n"
             "/box_auth `[callback_url]` — Start or complete Box OAuth flow\n"
+            "/backup `[restore]` — Encrypt & sync SQLite memory/vault to cloud backup\n"
             "/update `[git_repo_url]` — Pull updates from Git or upload `.tar.gz`\n\n"
             "Shortcuts: prefix any message with `@stark`, `@friday`, `@bond`, or `@jarvis`, "
             "or paste a `{\"mcpServers\": ...}` JSON block to auto-connect MCP servers."
@@ -722,6 +723,7 @@ class TelegramControlCentre:
         try:
             await self.orchestrator.box.complete_manual_oauth_flow(callback_input)
             ok, msg = await self.orchestrator.box.connect()
+            await self._auto_cloud_backup()
             await self._send_safe_text(
                 update.effective_message,
                 f"{'✅' if ok else '⚠️'} Box connection: {msg}",
@@ -824,6 +826,17 @@ class TelegramControlCentre:
             update.effective_message,
             f"✅ Updated Drive codebase: {msg}\nReloaded {len(reloaded)} modules and refreshed skills.{box_line}",
         )
+
+    async def _auto_cloud_backup(self) -> None:
+        """Persist encrypted cloud snapshot when GITHUB_BACKUP_TOKEN is configured."""
+        from multi_agent_system.memory.cloud_sync import CloudStateSync
+
+        sync = CloudStateSync(settings=self.settings, secrets=self.secrets)
+        if sync.is_configured():
+            try:
+                await sync.backup_to_gist(db=self.orchestrator.db)
+            except Exception as exc:
+                logger.warning("Auto cloud backup failed: %s", exc)
 
     async def _delete_secret_message(self, update: Update) -> None:
         """Delete user's secret-containing Telegram message so credentials never sit in chat."""
@@ -951,9 +964,10 @@ class TelegramControlCentre:
             val = " ".join(args[2:]).strip()
             self.secrets.set_vault_secret(self.orchestrator.db, key, val)
             await self._delete_secret_message(update)
+            await self._auto_cloud_backup()
             await self._send_safe_text(
                 update.effective_message,
-                f"🔐 Saved `{key}` in encrypted Drive SQLite vault (your message was auto-deleted).",
+                f"🔐 Saved `{key}` in encrypted SQLite vault (your message was auto-deleted).",
             )
             return
 
@@ -991,9 +1005,10 @@ class TelegramControlCentre:
             val = " ".join(args[2:]).strip()
             self.secrets.set_vault_secret(self.orchestrator.db, key, val)
             await self._delete_secret_message(update)
+            await self._auto_cloud_backup()
             await self._send_safe_text(
                 update.effective_message,
-                f"🔐 Saved `{key}` in encrypted Drive SQLite vault (your message was auto-deleted).",
+                f"🔐 Saved `{key}` in encrypted SQLite vault (your message was auto-deleted).",
             )
             return
 
@@ -1034,6 +1049,39 @@ class TelegramControlCentre:
         await self._send_safe_text(
             update.effective_message,
             "Usage: `/connectors [list | auth <KEY> <VALUE> | add <name> <url> [KEY] | call <name> <action> [json]]`",
+        )
+
+    async def handle_backup(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        """Create or restore an encrypted cloud snapshot (for Heroku ephemeral dynos)."""
+        if not await self._guard_owner(update):
+            return
+        from multi_agent_system.memory.cloud_sync import CloudStateSync
+
+        sync = CloudStateSync(settings=self.settings, secrets=self.secrets)
+        if not sync.is_configured():
+            await self._send_safe_text(
+                update.effective_message,
+                "⚠️ Cloud backup requires `GITHUB_BACKUP_TOKEN` (a GitHub PAT with `gist` scope) "
+                "set in Heroku Config Vars or `/mcp auth GITHUB_BACKUP_TOKEN <token>`.",
+            )
+            return
+
+        args = context.args or []
+        if args and args[0].lower() == "restore":
+            ok, msg = await sync.restore_from_gist()
+            if ok:
+                self.secrets.load_vault_secrets(self.orchestrator.db)
+                self.orchestrator.mcp_manager.reload_configs()
+            await self._send_safe_text(
+                update.effective_message, f"{'✅' if ok else '⚠️'} {msg}"
+            )
+            return
+
+        ok, msg = await sync.backup_to_gist(db=self.orchestrator.db)
+        await self._send_safe_text(
+            update.effective_message, f"{'✅' if ok else '⚠️'} {msg}"
         )
 
     async def handle_callback_query(
@@ -1197,6 +1245,7 @@ class TelegramControlCentre:
         app.add_handler(CommandHandler("reject", self.handle_reject))
         app.add_handler(CommandHandler("cancel", self.handle_cancel))
         app.add_handler(CommandHandler("box_auth", self.handle_box_auth))
+        app.add_handler(CommandHandler("backup", self.handle_backup))
         app.add_handler(CommandHandler("update", self.handle_update))
         app.add_handler(CallbackQueryHandler(self.handle_callback_query))
         app.add_handler(MessageHandler(filters.Document.ALL, self.handle_document))

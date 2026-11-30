@@ -14,6 +14,7 @@ from multi_agent_system.config.secrets import SecretManager
 from multi_agent_system.config.settings import SystemSettings
 from multi_agent_system.core.orchestrator import Orchestrator
 from multi_agent_system.integrations.telegram import TelegramControlCentre
+from multi_agent_system.memory.cloud_sync import CloudStateSync
 from multi_agent_system.memory.database import DatabaseManager
 
 
@@ -53,11 +54,23 @@ async def startup_system(
     validate_providers: bool = True,
     connect_mcp: bool = True,
 ) -> SystemRuntime:
-    """Single-call startup & recovery procedure for Google Colab or local Python."""
+    """Single-call startup & recovery procedure for Google Colab, Heroku, or local Python."""
     secrets = SecretManager()
     settings = SystemSettings.load_or_create(base_data_dir=base_data_dir, secrets=secrets)
     configure_logging(settings, secrets)
     logger = logging.getLogger(__name__)
+
+    cloud_sync = CloudStateSync(settings=settings, secrets=secrets)
+    if not settings.db_path.exists() and cloud_sync.is_configured():
+        try:
+            restored, r_msg = await cloud_sync.restore_from_gist()
+            logger.info("Cloud state restore: %s (%s)", restored, r_msg)
+            if restored:
+                settings = SystemSettings.load_or_create(
+                    base_data_dir=base_data_dir, secrets=secrets
+                )
+        except Exception as exc:
+            logger.warning("Cloud state restore skipped: %s", exc)
 
     db = DatabaseManager(settings.db_path)
     orchestrator = Orchestrator(settings=settings, secrets=secrets, db=db)
@@ -101,6 +114,15 @@ async def shutdown_system(runtime: SystemRuntime) -> None:
     await runtime.orchestrator.mcp_manager.disconnect_all()
     runtime.settings.save_runtime_config()
     runtime.db.close()
+
+    cloud_sync = CloudStateSync(settings=runtime.settings, secrets=runtime.secrets)
+    if cloud_sync.is_configured():
+        try:
+            ok, b_msg = await cloud_sync.backup_to_gist()
+            logger.info("Cloud state backup on shutdown: %s (%s)", ok, b_msg)
+        except Exception as exc:
+            logger.warning("Cloud state backup on shutdown failed: %s", exc)
+
     logger.info("Shutdown complete. Persistent data safely checkpointed.")
     for handler in list(logging.getLogger().handlers):
         if isinstance(handler, logging.FileHandler):

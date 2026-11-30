@@ -43,6 +43,7 @@ python -m multi_agent_system.main
 
 ## Documentation
 
+- [24/7 Heroku Deployment Guide](docs/HEROKU_DEPLOYMENT_GUIDE.md)
 - [Google Colab Secrets Setup Guide](docs/COLAB_SECRETS_GUIDE.md)
 - [Simular Box MCP Authentication Guide](docs/BOX_MCP_AUTH_GUIDE.md)
 - [Troubleshooting Guide](docs/TROUBLESHOOTING_GUIDE.md)
