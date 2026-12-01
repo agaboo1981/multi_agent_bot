@@ -138,3 +138,33 @@ class SkillManager:
         skill_path.write_text(content, encoding="utf-8")
         self.discover_skills()
         return self._skills[safe_name]
+
+    def recommend_skills_for_role(
+        self,
+        role: str,
+        responsibility: str = "",
+        objective: str = "",
+        limit: int = 4,
+    ) -> list[str]:
+        """Score installed skills and select the most relevant ones for a specialist role."""
+        self.discover_skills()
+        role_text = role.lower()
+        full_text = f"{role} {responsibility} {objective}".lower()
+        tokens = set(re.findall(r"[a-z0-9_]{2,}", full_text))
+
+        scored: list[tuple[int, str]] = []
+        for name, meta in self._skills.items():
+            score = 0
+            for trig in meta.triggers:
+                t_low = trig.lower()
+                if t_low in role_text:
+                    score += 4
+                elif t_low in full_text:
+                    score += 2
+            desc_tokens = set(re.findall(r"[a-z0-9_]{3,}", f"{name} {meta.description}".lower()))
+            score += len(tokens & desc_tokens)
+            if score > 0:
+                scored.append((score, name))
+
+        scored.sort(key=lambda pair: (-pair[0], pair[1]))
+        return [name for _, name in scored[:limit]]

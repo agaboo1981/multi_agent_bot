@@ -1,8 +1,8 @@
 ---
 name: security_code_audit
 description: Systematic checklist for auditing Python, APIs, authentication, secrets handling, and prompt-injection defenses.
-allowed_agents: [stark]
-triggers: [security, audit, vulnerability, review code, pentest, exploit]
+allowed_agents: []
+triggers: [security, audit, vulnerability, review code, pentest, exploit, auditor, appsec, compliance, auth]
 ---
 
 # Security & Architecture Code Audit Skill

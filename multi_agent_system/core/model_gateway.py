@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from datetime import datetime, timezone
 from typing import Any
 
 from multi_agent_system.config.secrets import SecretManager
 from multi_agent_system.config.settings import AgentModelConfig, SystemSettings
+from multi_agent_system.core.model_router import ModelProfile, ModelRouter
 from multi_agent_system.memory.database import DatabaseManager
 from multi_agent_system.providers.base import (
     BaseProvider,
@@ -18,6 +20,11 @@ from multi_agent_system.providers.base import (
     ToolDefinition,
 )
 from multi_agent_system.providers.caffeine import CaffeineProvider
+from multi_agent_system.providers.cli_oauth_adapter import (
+    ClaudeCodeCLIProvider,
+    GeminiCLIProvider,
+    OpenAICompatibleProvider,
+)
 from multi_agent_system.providers.gemini import GeminiProvider
 from multi_agent_system.providers.openrouter import OpenRouterProvider
 
@@ -47,22 +54,60 @@ class ModelGateway:
         self.settings = settings
         self.secrets = secrets
         self.db = db
-        self.providers: dict[str, BaseProvider] = providers or {
-            "openrouter": OpenRouterProvider(
-                api_key=secrets.get("OPENROUTER_API_KEY"),
-                base_url=settings.openrouter_base_url,
-            ),
-            "gemini": GeminiProvider(
-                api_key=secrets.get("GEMINI_API_KEY"),
-            ),
-            "caffeine": CaffeineProvider(
-                auth_token=secrets.get("ANTHROPIC_AUTH_TOKEN"),
-                base_url=settings.caffeine_base_url,
-                default_model=settings.caffeine_default_model,
-            ),
-        }
+        self.router = ModelRouter(db=db)
+        if providers is not None:
+            self.providers = providers
+        else:
+            self.providers = {
+                "openrouter": OpenRouterProvider(
+                    api_key=secrets.get("OPENROUTER_API_KEY"),
+                    base_url=settings.openrouter_base_url,
+                ),
+                "gemini": GeminiProvider(
+                    api_key=secrets.get("GEMINI_API_KEY"),
+                ),
+                "caffeine": CaffeineProvider(
+                    auth_token=secrets.get("ANTHROPIC_AUTH_TOKEN"),
+                    base_url=settings.caffeine_base_url,
+                    default_model=settings.caffeine_default_model,
+                ),
+            }
+            for cli_prov in (ClaudeCodeCLIProvider(), GeminiCLIProvider()):
+                if cli_prov.is_configured():
+                    self.providers[cli_prov.name] = cli_prov
+            self._load_approved_external_providers()
         self._provider_status: dict[str, tuple[bool, str]] = {}
         self._sync_agent_settings_from_db()
+
+    def _load_approved_external_providers(self) -> None:
+        """Instantiate any approved external OpenAI-compatible providers from provider_registry."""
+        for prof in self.router.list_models(active_only=True):
+            if prof.provider in self.providers or not prof.base_url:
+                continue
+            key_name = f"PROVIDER_{prof.provider.upper()}_API_KEY"
+            api_key = self.secrets.get(key_name)
+            if api_key or "localhost" in prof.base_url or "127.0.0.1" in prof.base_url:
+                self.providers[prof.provider] = OpenAICompatibleProvider(
+                    name=prof.provider,
+                    base_url=prof.base_url,
+                    api_key=api_key,
+                    default_model=prof.model_id,
+                )
+
+    def register_external_provider(
+        self,
+        profile: ModelProfile,
+        api_key: str | None = None,
+    ) -> None:
+        """Register a verified external provider into both router registry and live providers."""
+        self.router.upsert_model(profile)
+        if profile.base_url:
+            self.providers[profile.provider] = OpenAICompatibleProvider(
+                name=profile.provider,
+                base_url=profile.base_url,
+                api_key=api_key or self.secrets.get(f"PROVIDER_{profile.provider.upper()}_API_KEY"),
+                default_model=profile.model_id,
+            )
 
     def _sync_agent_settings_from_db(self) -> None:
         """Load persisted per-agent provider/model overrides from SQLite, or seed them."""
@@ -263,41 +308,86 @@ class ModelGateway:
                 )
 
         cfg = self.get_agent_config(agent_name)
-        primary_name = cfg.provider
-        primary_model = cfg.model
+        configured_set = {
+            name for name, prov in self.providers.items() if prov.is_configured()
+        }
 
-        # Build candidate chain: primary first, then configured fallback providers
-        candidates: list[tuple[str, str]] = [(primary_name, primary_model)]
-        for fb_name in self.settings.provider_fallback_order:
-            if fb_name != primary_name and fb_name in self.providers:
-                candidates.append(
-                    (fb_name, self.DEFAULT_FALLBACK_MODELS.get(fb_name, "router"))
-                )
+        # Check if explicit override exists or intelligent auto-routing should pick candidates
+        classification = self.router.classify_request(
+            messages=messages, system_prompt=system_prompt, tools=tools
+        )
+        candidates: list[tuple[str, str, int]] = []  # (provider, model, context_window)
+
+        explicit_override = (
+            cfg.provider != "auto"
+            and cfg.model != "auto"
+            and not self.settings.auto_routing_enabled
+        )
+        if explicit_override:
+            candidates.append((cfg.provider, cfg.model, 128000))
+            for fb_name in self.settings.provider_fallback_order:
+                if fb_name != cfg.provider and fb_name in self.providers:
+                    candidates.append(
+                        (fb_name, self.DEFAULT_FALLBACK_MODELS.get(fb_name, "router"), 128000)
+                    )
+        else:
+            pref_prov = None if cfg.provider == "auto" else cfg.provider
+            pref_mod = None if cfg.model == "auto" else cfg.model
+            ranked = self.router.select_candidates(
+                classification=classification,
+                configured_providers=configured_set,
+                preferred_provider=pref_prov,
+                preferred_model=pref_mod,
+            )
+            for prof in ranked:
+                candidates.append((prof.provider, prof.model_id, prof.context_window))
+
+            # Guarantee explicit/fallback configured providers remain reachable even if not in registry
+            if pref_prov and pref_mod and (pref_prov, pref_mod) not in [(p, m) for p, m, _ in candidates]:
+                candidates.append((pref_prov, pref_mod, 128000))
+            for fb_name in self.settings.provider_fallback_order:
+                fb_mod = self.DEFAULT_FALLBACK_MODELS.get(fb_name, "router")
+                if fb_name in configured_set and (fb_name, fb_mod) not in [(p, m) for p, m, _ in candidates]:
+                    candidates.append((fb_name, fb_mod, 128000))
+
+        primary_name = candidates[0][0] if candidates else cfg.provider
+        primary_model = candidates[0][1] if candidates else cfg.model
 
         failure_reasons: list[str] = []
-        for idx, (prov_name, model_name) in enumerate(candidates):
+        for idx, (prov_name, model_name, ctx_win) in enumerate(candidates):
             provider = self.providers.get(prov_name)
             if provider is None or not provider.is_configured():
                 reason = f"{prov_name} is not configured"
                 failure_reasons.append(reason)
                 continue
 
+            max_out = min(cfg.max_output_tokens, max(512, classification.recommended_max_output))
+            trimmed_msgs = self.router.trim_messages_to_context(
+                messages=messages,
+                system_prompt=system_prompt,
+                context_window=ctx_win,
+                max_output_tokens=max_out,
+            )
+            t0 = time.monotonic()
             try:
                 response = await self._call_with_retries(
                     provider=provider,
-                    messages=messages,
+                    messages=trimmed_msgs,
                     model=model_name,
                     system_prompt=system_prompt,
                     tools=tools,
-                    max_output_tokens=cfg.max_output_tokens,
+                    max_output_tokens=max_out,
                     temperature=cfg.temperature,
                 )
-                if idx > 0:
+                elapsed_ms = (time.monotonic() - t0) * 1000.0
+                self.router.record_success(prov_name, model_name, elapsed_ms)
+
+                if idx > 0 and failure_reasons:
                     response.fallback_used = True
                     response.fallback_notice = (
-                        f"⚠️ Provider fallback activated for {agent_name.upper()}: "
-                        f"primary '{primary_name}' ({primary_model}) failed ({failure_reasons[0]}). "
-                        f"Switched to '{prov_name}' ({response.model})."
+                        f"⚠️ Model fallback activated for {agent_name}: "
+                        f"'{primary_name}:{primary_model}' failed ({failure_reasons[0]}). "
+                        f"Switched to '{prov_name}:{response.model}'."
                     )
                     logger.warning(response.fallback_notice)
 
@@ -305,8 +395,11 @@ class ModelGateway:
                 return response
             except Exception as exc:
                 safe_err = self.secrets.redact(str(exc))
+                # Cool down failed/rate-limited/context-overflow model so router selects another immediately
+                cooldown = 300.0 if any(x in safe_err.lower() for x in ("429", "rate", "context", "quota")) else 90.0
+                self.router.mark_cooldown(prov_name, model_name, seconds=cooldown, reason=safe_err)
                 failure_reasons.append(f"{prov_name} ({model_name}): {safe_err}")
-                logger.warning("Provider %s failed for %s: %s", prov_name, agent_name, safe_err)
+                logger.warning("Provider %s (%s) failed for %s: %s", prov_name, model_name, agent_name, safe_err)
 
         raise ProviderError(
             "All configured AI providers failed: " + " | ".join(failure_reasons),

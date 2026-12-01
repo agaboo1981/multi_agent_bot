@@ -96,6 +96,8 @@ async def startup_system(
                 logger.info("MCP %-12s: %s (%s)", srv_name, "CONNECTED" if ok else "UNAVAILABLE", msg)
 
     telegram = TelegramControlCentre(orchestrator=orchestrator)
+    orchestrator.scheduler.set_notify_callback(telegram.send_proactive_notice)
+    orchestrator.discovery.set_callbacks(notify_callback=telegram.send_proactive_notice)
     return SystemRuntime(
         settings=settings,
         secrets=secrets,
@@ -107,9 +109,11 @@ async def startup_system(
 
 
 async def shutdown_system(runtime: SystemRuntime) -> None:
-    """Gracefully stop Telegram, disconnect MCP sessions, and flush SQLite checkpoints."""
+    """Gracefully stop Telegram, scheduler, sub-bots, MCP sessions, and flush SQLite checkpoints."""
     logger = logging.getLogger(__name__)
     logger.info("Shutting down Personal Multi-Agent AI Operating System...")
+    await runtime.orchestrator.scheduler.stop()
+    await runtime.orchestrator.bot_factory.stop_all()
     await runtime.telegram.stop_async()
     await runtime.orchestrator.mcp_manager.disconnect_all()
     runtime.settings.save_runtime_config()

@@ -12,8 +12,12 @@ request_timeout_seconds: 60.0
 task_timeout_seconds: 300.0
 max_retries: 2
 max_delegation_depth: 3
-max_agent_calls_per_task: 6
-default_task_token_budget: 40000
+max_collaboration_depth: 3
+max_meeting_rounds: 3
+max_agent_calls_per_task: 16
+default_task_token_budget: 80000
+daily_background_token_budget: 15000
+auto_routing_enabled: true
 
 provider_fallback_order:
   - caffeine
@@ -21,27 +25,9 @@ provider_fallback_order:
   - gemini
 
 agent_configs:
-  jarvis:
+  manager:
     provider: caffeine
     model: router
     max_output_tokens: 2048
     temperature: 0.2
-    max_steps: 8
-  stark:
-    provider: openrouter
-    model: openrouter/free
-    max_output_tokens: 3072
-    temperature: 0.1
-    max_steps: 6
-  friday:
-    provider: openrouter
-    model: openrouter/free
-    max_output_tokens: 2560
-    temperature: 0.2
-    max_steps: 6
-  bond:
-    provider: caffeine
-    model: router
-    max_output_tokens: 2560
-    temperature: 0.2
-    max_steps: 6
+    max_steps: 10

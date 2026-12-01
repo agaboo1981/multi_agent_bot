@@ -167,9 +167,9 @@ async def test_1_providers_and_explicit_fallback(tmp_path: Path, monkeypatch: py
         assert statuses["openrouter"][0] is True
         assert statuses["gemini"][0] is True
 
-        # Jarvis defaults to caffeine -> must explicitly fall back to openrouter and report it
+        # Manager defaults to caffeine -> must explicitly fall back to openrouter and report it
         resp = await gateway.generate_for_agent(
-            agent_name="jarvis",
+            agent_name="manager",
             messages=[LLMMessage(role="user", content="Hello")],
         )
         assert resp.provider == "openrouter"
@@ -235,10 +235,12 @@ async def test_3_and_4_telegram_commands_and_agent_selection(tmp_path: Path, mon
         seen_agents: list[str] = []
 
         async def _script(pname, model, messages, system_prompt, tools):
-            for ag in ("JARVIS", "STARK", "FRIDAY", "BOND"):
-                if f"You are {ag}" in system_prompt:
-                    seen_agents.append(ag.lower())
-                    break
+            if "you are the central manager agent" in system_prompt.lower():
+                seen_agents.append("manager")
+            elif "backend engineer" in system_prompt.lower():
+                seen_agents.append("backend_engineer")
+            else:
+                seen_agents.append("specialist")
             return LLMResponse(
                 content=f"Handled by {seen_agents[-1]}",
                 provider=pname,
@@ -254,32 +256,39 @@ async def test_3_and_4_telegram_commands_and_agent_selection(tmp_path: Path, mon
             providers={"gemini": prov, "openrouter": prov, "caffeine": prov},
         )
         orch = Orchestrator(settings, secrets, db, gateway=gw)
-        tg = TelegramControlCentre(orch)
+        backend_spec = orch.factory.create_specialist(
+            role="Backend Engineer",
+            department="engineering",
+            responsibility="Build APIs and audit auth flow",
+            objective="Secure API endpoints",
+            project_slug="core_api",
+        )
 
-        # /start, /help, /agents
+        # /start, /agents
         u, c, rep, _ = _make_fake_tg_update(123456789)
+        tg = TelegramControlCentre(orch)
         await tg.handle_start(u, c)
-        assert "Personal Multi-Agent AI Operating System" in rep[0]
+        assert "Autonomous Multi-Agent AI Operating System" in rep[0]
 
         u, c, rep, _ = _make_fake_tg_update(123456789)
         await tg.handle_agents(u, c)
-        assert "JARVIS" in rep[0] and "STARK" in rep[0] and "FRIDAY" in rep[0] and "BOND" in rep[0]
+        assert "manager" in rep[0].lower() and backend_spec.agent_id in rep[0]
 
-        # /switch stark
-        u, c, rep, _ = _make_fake_tg_update(123456789, args=["stark"])
+        # /switch to dynamic specialist
+        u, c, rep, _ = _make_fake_tg_update(123456789, args=[backend_spec.agent_id])
         await tg.handle_switch(u, c)
-        assert tg.active_agent == "stark"
-        assert "STARK" in rep[0]
+        assert tg.active_agent == backend_spec.agent_id
+        assert backend_spec.agent_id in rep[0]
 
-        # Normal message goes to active agent (stark)
+        # Normal message goes to active agent (backend_spec.agent_id)
         u, c, rep, _ = _make_fake_tg_update(123456789, text="Audit auth flow")
         await tg.handle_text_message(u, c)
-        assert seen_agents[-1] == "stark"
+        assert seen_agents[-1] == "backend_engineer"
 
-        # @bond overrides active agent on demand without running all agents
-        u, c, rep, _ = _make_fake_tg_update(123456789, text="@bond Calculate unit economics")
+        # @manager overrides active agent on demand without running all agents
+        u, c, rep, _ = _make_fake_tg_update(123456789, text="@manager Coordinate project overview")
         await tg.handle_text_message(u, c)
-        assert seen_agents == ["stark", "bond"]
+        assert seen_agents == ["backend_engineer", "manager"]
     finally:
         db.close()
 
@@ -289,17 +298,19 @@ async def test_3_and_4_telegram_commands_and_agent_selection(tmp_path: Path, mon
 async def test_5_agent_delegation_and_loop_prevention(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     settings, secrets, db = _make_env(tmp_path, monkeypatch)
     try:
+        researcher_id_holder: list[str] = []
+
         async def _script(pname, model, messages, system_prompt, tools):
             last_msg = messages[-1]
-            if "You are JARVIS" in system_prompt:
-                # If last message is a tool result, synthesize; else delegate to friday then bond
+            if "you are the central manager agent" in system_prompt.lower():
                 if last_msg.role == "tool":
                     return LLMResponse(
-                        content=f"Jarvis combined report: {last_msg.content}",
+                        content=f"Manager combined report: {last_msg.content}",
                         provider=pname,
                         model=model,
                         usage=TokenUsage(12, 18, 30),
                     )
+                target_id = researcher_id_holder[0] if researcher_id_holder else "researcher_1"
                 return LLMResponse(
                     content="",
                     provider=pname,
@@ -308,43 +319,51 @@ async def test_5_agent_delegation_and_loop_prevention(tmp_path: Path, monkeypatc
                         ToolCall(
                             id="tc_1",
                             name="delegate_to_agent",
-                            arguments={"target_agent": "friday", "instruction": "Research Nigerian fintech APIs"},
+                            arguments={"target_agent": target_id, "instruction": "Research Nigerian fintech APIs"},
                         )
                     ],
                     usage=TokenUsage(10, 10, 20),
                 )
-            if "You are FRIDAY" in system_prompt:
-                return LLMResponse(
-                    content="Friday verified Paystack and Flutterwave APIs.",
-                    provider=pname,
-                    model=model,
-                    usage=TokenUsage(10, 12, 22),
-                )
             return LLMResponse(
-                content=f"Specialist response from {system_prompt[:20]}",
+                content="Market Researcher verified Paystack and Flutterwave APIs.",
                 provider=pname,
                 model=model,
-                usage=TokenUsage(5, 5, 10),
+                usage=TokenUsage(10, 12, 22),
             )
 
         prov = ScriptedProvider("gemini", script_fn=_script)
         gw = ModelGateway(settings, secrets, db, providers={"gemini": prov, "openrouter": prov, "caffeine": prov})
         orch = Orchestrator(settings, secrets, db, gateway=gw)
+        res_spec = orch.factory.create_specialist(
+            role="Market Researcher",
+            department="research",
+            responsibility="Verify fintech payment APIs",
+            objective="Analyze Nigerian fintech APIs",
+            project_slug="fintech_nigeria",
+        )
+        qa_spec = orch.factory.create_specialist(
+            role="QA Engineer",
+            department="qa",
+            responsibility="Verify quality",
+            objective="Test flows",
+            project_slug="fintech_nigeria",
+        )
+        researcher_id_holder.append(res_spec.agent_id)
 
-        task, res = await orch.execute_task("Analyze fintech market", agent_name="jarvis")
+        task, res = await orch.execute_task("Analyze fintech market", agent_name="manager")
         assert res.success is True
-        assert "Friday verified Paystack" in res.summary
-        assert "friday" in task.delegated_agents
+        assert "Paystack and Flutterwave" in res.summary
+        assert res_spec.agent_id in task.delegated_agents
 
-        # Test cycle prevention: call_stack already contains jarvis and friday
+        # Test cycle prevention: call_stack already contains manager and researcher
         ctx = ExecutionContext(
             task_id=task.task_id,
             session_id="test",
             delegation_depth=1,
-            call_stack=["jarvis", "friday"],
+            call_stack=["manager", res_spec.agent_id],
             agent_call_count=2,
         )
-        cycle_res = await orch.delegate("friday", "jarvis", "Loop back", ctx)
+        cycle_res = await orch.delegate(res_spec.agent_id, "manager", "Loop back", ctx)
         assert cycle_res.success is False
         assert "Circular delegation blocked" in (cycle_res.error or "")
 
@@ -353,55 +372,55 @@ async def test_5_agent_delegation_and_loop_prevention(tmp_path: Path, monkeypatc
             task_id=task.task_id,
             session_id="test",
             delegation_depth=settings.max_delegation_depth,
-            call_stack=["jarvis"],
+            call_stack=["manager"],
             agent_call_count=2,
         )
-        depth_res = await orch.delegate("jarvis", "bond", "Too deep", deep_ctx)
+        depth_res = await orch.delegate("manager", qa_spec.agent_id, "Too deep", deep_ctx)
         assert depth_res.success is False
         assert "Maximum delegation depth" in (depth_res.error or "")
 
-        # Test full 4-agent team pipeline (Jarvis -> Friday -> Bond -> Stark -> Jarvis)
-        team_task, team_res = await orch.run_team_task("Launch B2B SaaS in Lagos")
+        # Test autonomous team pipeline via run_team_task
+        team_task, team_res = await orch.run_team_task("Launch B2B fintech SaaS in Lagos")
         assert team_res.success is True
-        assert set(["friday", "bond", "stark"]).issubset(set(team_task.delegated_agents))
+        assert len(team_task.delegated_agents) >= 2
     finally:
         db.close()
 
 
-# 6 & 13. Memory persistence after simulated Colab restart & crash recovery
+# 6 & 13. Memory persistence after simulated restart & crash recovery
 @pytest.mark.asyncio
 async def test_6_and_13_memory_persistence_and_crash_recovery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     settings, secrets, db = _make_env(tmp_path, monkeypatch)
     orch = Orchestrator(settings, secrets, db)
     orch.memory.set_preference("currency", "NGN", category="finance")
-    orch.memory.add_agent_memory("bond", "Nigeria FX", "Model 30% NGN/USD sensitivity", importance=9)
+    orch.memory.add_agent_memory("manager", "Nigeria FX", "Model 30% NGN/USD sensitivity", importance=9)
     orch.memory.add_project_memory("alpha", "stack", "Python + Colab + Telegram")
-    orch.memory.add_decision("DB choice", "Use SQLite WAL on Drive", "Zero paid infra", "stark")
-    orch.gateway.set_agent_model("stark", "caffeine", "router")
+    orch.memory.add_decision("DB choice", "Use SQLite WAL on Drive", "Zero paid infra", "manager")
+    orch.gateway.set_agent_model("manager", "caffeine", "router")
 
     # Simulate an interrupted RUNNING task with a non-idempotent external checkpoint
-    crashed_task = orch.tasks.create_task("Send email via Box", assigned_agent="stark")
+    crashed_task = orch.tasks.create_task("Send email via Box", assigned_agent="manager")
     orch.tasks.update_status(crashed_task.task_id, TaskStatus.RUNNING)
     orch.tasks.save_checkpoint(
         task_id=crashed_task.task_id,
         step_index=1,
-        agent_name="stark",
+        agent_name="manager",
         state={"action": "box_external_submit"},
         idempotent=False,
         external_action_completed=True,
     )
     db.close()
 
-    # Simulate full Colab restart on the exact same Drive directory
+    # Simulate full restart on the exact same directory
     settings2 = SystemSettings.load_or_create(base_data_dir=tmp_path, secrets=secrets)
     db2 = DatabaseManager(settings2.db_path)
     try:
         orch2 = Orchestrator(settings2, secrets, db2)
         assert orch2.memory.get_preference("currency") == "NGN"
-        hits = orch2.memory.search_memories("Nigeria FX", agent_name="bond")
+        hits = orch2.memory.search_memories("Nigeria FX", agent_name="manager")
         assert any("sensitivity" in h.content for h in hits)
-        assert orch2.gateway.get_agent_config("stark").provider == "caffeine"
-        assert orch2.gateway.get_agent_config("stark").model == "router"
+        assert orch2.gateway.get_agent_config("manager").provider == "caffeine"
+        assert orch2.gateway.get_agent_config("manager").model == "router"
 
         recovered = orch2.tasks.recover_interrupted_tasks()
         assert len(recovered) == 1
@@ -532,8 +551,8 @@ async def test_8_9_10_mcp_box_auth_discovery_and_locking(tmp_path: Path, monkeyp
         fake_session.call_tool = AsyncMock(side_effect=_slow_call)
 
         r1, r2 = await asyncio.gather(
-            orch.box.invoke_tool("browser_navigate", {"url": "https://example.com"}, "task_1", "friday"),
-            orch.box.invoke_tool("screenshot", {}, "task_2", "stark"),
+            orch.box.invoke_tool("browser_navigate", {"url": "https://example.com"}, "task_1", "manager"),
+            orch.box.invoke_tool("screenshot", {}, "task_2", "qa_1"),
         )
         assert "browser_navigate" in r1["output"]
         assert "screenshot" in r2["output"]
@@ -580,11 +599,11 @@ async def test_11_and_12_approvals_and_task_cancellation(tmp_path: Path, monkeyp
         orch.permissions.set_notify_callback(_on_notify)
 
         # Approval workflow: approve
-        t = orch.tasks.create_task("Publish post", "jarvis")
+        t = orch.tasks.create_task("Publish post", "manager")
         apr_task = asyncio.create_task(
             orch.permissions.request_approval(
                 task_id=t.task_id,
-                agent_name="jarvis",
+                agent_name="manager",
                 operation_type="publish_content",
                 description="Publish blog post",
             )
@@ -599,7 +618,7 @@ async def test_11_and_12_approvals_and_task_cancellation(tmp_path: Path, monkeyp
         apr_task2 = asyncio.create_task(
             orch.permissions.request_approval(
                 task_id=t.task_id,
-                agent_name="bond",
+                agent_name="finance_1",
                 operation_type="make_purchase",
                 description="Buy domain",
             )
@@ -610,7 +629,7 @@ async def test_11_and_12_approvals_and_task_cancellation(tmp_path: Path, monkeyp
         assert approved2 is False and req2.status == "REJECTED"
 
         # Task cancellation
-        slow_task = orch.tasks.create_task("Long running job", "stark")
+        slow_task = orch.tasks.create_task("Long running job", "manager")
         orch.tasks.update_status(slow_task.task_id, TaskStatus.RUNNING)
 
         async def _never_ending():
@@ -647,7 +666,7 @@ async def test_15_secret_protection_and_execution_isolation(tmp_path: Path, monk
 
         # 2. Memory refuses to store raw secrets
         mem_id = orch.memory.add_agent_memory(
-            "stark",
+            "manager",
             "creds",
             "My key is AIzaSyTestSecretValue123456789012345 and password=supersecret",
         )
@@ -658,20 +677,20 @@ async def test_15_secret_protection_and_execution_isolation(tmp_path: Path, monk
         # 3. PythonRunner blocks os.environ access & strips secret env vars
         py_res = await orch.python_runner.execute(
             "import os\nprint(os.environ.get('GEMINI_API_KEY'))",
-            agent_name="stark",
+            agent_name="manager",
         )
         assert py_res.success is False
         assert py_res.blocked_reason is not None
 
         clean_py = await orch.python_runner.execute(
             "print(21 * 2)",
-            agent_name="stark",
+            agent_name="manager",
         )
         assert clean_py.success is True
         assert clean_py.stdout.strip() == "42"
 
         # 4. ShellRunner blocks env dumping & dangerous commands
-        sh_res = await orch.shell_runner.execute_local("printenv", agent_name="stark")
+        sh_res = await orch.shell_runner.execute_local("printenv", agent_name="manager")
         assert sh_res.success is False
         assert sh_res.blocked_reason is not None
 
@@ -735,15 +754,15 @@ def test_16_telegram_html_renderer_and_expandable_thought_bubble() -> None:
     assert '<pre><code class="language-python">print(&#x27;&lt;b&gt;ok&lt;/b&gt;&#x27;)</code></pre>' in rendered
 
     live_thought = format_expandable_thoughts(
-        ["JARVIS delegated to FRIDAY", "FRIDAY running web_search"],
-        active_status="FRIDAY running web_search",
+        ["MANAGER delegated to RESEARCHER", "RESEARCHER running web_search"],
+        active_status="RESEARCHER running web_search",
         collapsed=False,
     )
     assert "<blockquote expandable>" in live_thought
     assert "💭 <b>Thinking</b>" in live_thought
 
     done_thought = format_expandable_thoughts(
-        ["JARVIS delegated to FRIDAY", "FRIDAY running web_search"],
+        ["MANAGER delegated to RESEARCHER", "RESEARCHER running web_search"],
         collapsed=True,
     )
     assert "<blockquote expandable>💭 <b>Thought process (2 steps)</b>" in done_thought

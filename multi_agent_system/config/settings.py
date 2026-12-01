@@ -78,8 +78,12 @@ class SystemSettings(BaseModel):
     task_timeout_seconds: float = 300.0
     max_retries: int = 2
     max_delegation_depth: int = 3
-    max_agent_calls_per_task: int = 6
-    default_task_token_budget: int = 40000
+    max_agent_calls_per_task: int = 16
+    max_collaboration_depth: int = 3
+    max_meeting_rounds: int = 3
+    default_task_token_budget: int = 80000
+    daily_background_token_budget: int = 15000
+    auto_routing_enabled: bool = True
     max_upload_file_bytes: int = 20 * 1024 * 1024  # 20 MB
     python_exec_timeout_seconds: int = 30
     shell_exec_timeout_seconds: int = 20
@@ -92,36 +96,15 @@ class SystemSettings(BaseModel):
         default_factory=lambda: ["caffeine", "openrouter", "gemini"]
     )
 
-    # Per-agent default models
+    # Central Manager default model config (dynamic specialists inherit/override via ModelRouter)
     agent_configs: dict[str, AgentModelConfig] = Field(
         default_factory=lambda: {
-            "jarvis": AgentModelConfig(
+            "manager": AgentModelConfig(
                 provider="caffeine",
                 model="router",
-                max_output_tokens=2048,
-                temperature=0.2,
-                max_steps=8,
-            ),
-            "stark": AgentModelConfig(
-                provider="openrouter",
-                model="openrouter/free",
                 max_output_tokens=3072,
-                temperature=0.1,
-                max_steps=6,
-            ),
-            "friday": AgentModelConfig(
-                provider="openrouter",
-                model="openrouter/free",
-                max_output_tokens=2560,
                 temperature=0.2,
-                max_steps=6,
-            ),
-            "bond": AgentModelConfig(
-                provider="caffeine",
-                model="router",
-                max_output_tokens=2560,
-                temperature=0.2,
-                max_steps=6,
+                max_steps=10,
             ),
         }
     )
@@ -164,6 +147,10 @@ class SystemSettings(BaseModel):
         return self.base_data_dir / "logs"
 
     @property
+    def memory_dir(self) -> Path:
+        return self.base_data_dir / "memory"
+
+    @property
     def runtime_config_path(self) -> Path:
         return self.config_dir / "runtime_config.yaml"
 
@@ -191,10 +178,10 @@ class SystemSettings(BaseModel):
             self.config_dir,
             self.skills_dir,
             self.logs_dir,
+            self.memory_dir,
         ):
             path.mkdir(parents=True, exist_ok=True)
-        for agent_name in ("jarvis", "stark", "friday", "bond"):
-            (self.workspaces_dir / agent_name).mkdir(parents=True, exist_ok=True)
+        (self.workspaces_dir / "manager").mkdir(parents=True, exist_ok=True)
 
     def agent_workspace(self, agent_name: str) -> Path:
         """Return and ensure the isolated workspace directory for an agent."""

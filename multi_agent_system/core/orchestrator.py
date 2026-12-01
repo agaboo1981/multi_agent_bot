@@ -1,4 +1,4 @@
-"""Central Orchestrator wiring agents, tools, explicit delegation, MCP/Box, and task lifecycle."""
+"""Central Orchestrator wiring ManagerAgent, DynamicAgent Registry/Factory, Hermes Memory, Collaboration, AI Discovery, MCP/Box, and Task Lifecycle."""
 
 from __future__ import annotations
 
@@ -10,30 +10,35 @@ from typing import Any, Awaitable, Callable
 from multi_agent_system.agents import (
     AgentExecutionResult,
     BaseAgent,
-    BondAgent,
+    DynamicAgent,
     ExecutionContext,
-    FridayAgent,
-    JarvisAgent,
-    StarkAgent,
+    ManagerAgent,
     ToolBinding,
 )
 from multi_agent_system.config.secrets import SecretManager
 from multi_agent_system.config.settings import SystemSettings
+from multi_agent_system.core.agent_factory import AgentFactory
+from multi_agent_system.core.agent_registry import AgentRegistry
+from multi_agent_system.core.ai_discovery import AIDiscoveryService
+from multi_agent_system.core.collaboration import CollaborationEngine
 from multi_agent_system.core.model_gateway import ModelGateway
 from multi_agent_system.core.permissions import (
     SENSITIVE_OPERATION_CATEGORIES,
     PermissionManager,
 )
+from multi_agent_system.core.scheduler import BackgroundScheduler
 from multi_agent_system.core.task_manager import TaskManager, TaskRecord, TaskStatus
 from multi_agent_system.execution.python_runner import PythonRunner
 from multi_agent_system.execution.shell_runner import ShellRunner
 from multi_agent_system.files.file_manager import FileManager
+from multi_agent_system.integrations.bot_factory import TelegramBotFactory
 from multi_agent_system.integrations.box_mcp import BoxMCPIntegration
 from multi_agent_system.integrations.connectors import ConnectorManager
 from multi_agent_system.integrations.mcp_catalog import MCPCatalog
 from multi_agent_system.integrations.mcp_manager import MCPManager
 from multi_agent_system.integrations.web_research import WebResearchAdapter
 from multi_agent_system.memory.database import DatabaseManager
+from multi_agent_system.memory.hermes_memory import HermesMemoryEngine, slugify
 from multi_agent_system.memory.memory_manager import SQLiteMemoryManager
 from multi_agent_system.providers.base import TokenUsage, ToolDefinition
 from multi_agent_system.skills.skill_manager import SkillManager
@@ -42,7 +47,7 @@ logger = logging.getLogger(__name__)
 
 
 class Orchestrator:
-    """Coordinates all subsystems, agents, explicit delegation, and team pipelines."""
+    """Coordinates the autonomous AI organisation under the Central Manager Agent."""
 
     def __init__(
         self,
@@ -57,6 +62,7 @@ class Orchestrator:
         self.secrets.load_vault_secrets(db)
 
         self.memory = SQLiteMemoryManager(db=db, secrets=secrets)
+        self.hermes = HermesMemoryEngine(settings=settings, db=db, secrets=secrets)
         self.permissions = PermissionManager(db=db)
         self.tasks = TaskManager(db=db, secrets=secrets)
         self.gateway = gateway or ModelGateway(
@@ -81,49 +87,199 @@ class Orchestrator:
             settings=settings, secrets=secrets, db=db, permissions=self.permissions
         )
 
+        self.registry = AgentRegistry(db=db)
+        self.factory = AgentFactory(
+            registry=self.registry, skills=self.skills, hermes_memory=self.hermes
+        )
+        self.bot_factory = TelegramBotFactory(
+            settings=settings, secrets=secrets, db=db, orchestrator=self
+        )
+        self.discovery = AIDiscoveryService(
+            db=db,
+            secrets=secrets,
+            gateway=self.gateway,
+            web_research=self.web_research,
+            permissions=self.permissions,
+            forward_callback=self.bot_factory.forward_to_subscribers,
+        )
+        self.scheduler = BackgroundScheduler(
+            settings=settings,
+            db=db,
+            discovery=self.discovery,
+            hermes=self.hermes,
+        )
+
         self.tool_registry = self._build_tool_registry()
-        self.agents: dict[str, BaseAgent] = {
-            "jarvis": JarvisAgent(
-                self.gateway,
-                self.memory,
-                self.skills,
-                self.tasks,
-                self.permissions,
-                self.tool_registry,
-            ),
-            "stark": StarkAgent(
-                self.gateway,
-                self.memory,
-                self.skills,
-                self.tasks,
-                self.permissions,
-                self.tool_registry,
-            ),
-            "friday": FridayAgent(
-                self.gateway,
-                self.memory,
-                self.skills,
-                self.tasks,
-                self.permissions,
-                self.tool_registry,
-            ),
-            "bond": BondAgent(
-                self.gateway,
-                self.memory,
-                self.skills,
-                self.tasks,
-                self.permissions,
-                self.tool_registry,
-            ),
-        }
+        self.manager = ManagerAgent(
+            gateway=self.gateway,
+            memory=self.memory,
+            skills=self.skills,
+            tasks=self.tasks,
+            permissions=self.permissions,
+            tool_registry=self.tool_registry,
+            hermes_memory=self.hermes,
+        )
+        self.agents: dict[str, BaseAgent] = {"manager": self.manager}
+        self.collaboration = CollaborationEngine(
+            settings=settings,
+            db=db,
+            registry=self.registry,
+            hermes=self.hermes,
+            invoke_agent_fn=self._invoke_any_agent,
+        )
+
+    def get_agent(self, agent_id: str) -> BaseAgent | None:
+        """Return ManagerAgent or dynamically construct an active DynamicAgent from SQLite."""
+        key = agent_id.lower().strip()
+        if key == "manager":
+            return self.manager
+        spec = self.registry.get_agent(key)
+        if spec is None or spec.status == "retired":
+            return None
+        worker = DynamicAgent(
+            spec=spec,
+            gateway=self.gateway,
+            memory=self.memory,
+            skills=self.skills,
+            tasks=self.tasks,
+            permissions=self.permissions,
+            tool_registry=self.tool_registry,
+            hermes_memory=self.hermes,
+        )
+        self.agents[spec.agent_id] = worker
+        return worker
+
+    async def _invoke_any_agent(
+        self, agent_id: str, instruction: str, ctx: ExecutionContext
+    ) -> AgentExecutionResult:
+        worker = self.get_agent(agent_id)
+        if worker is None:
+            return AgentExecutionResult(
+                agent_name=agent_id,
+                task_id=ctx.task_id,
+                success=False,
+                summary=f"Agent '{agent_id}' is not registered or is retired.",
+                error="Agent not found",
+            )
+        return await worker.run(
+            instruction=instruction,
+            ctx=ctx,
+            record_conversation=(agent_id == "manager"),
+        )
 
     def _build_tool_registry(self) -> dict[str, ToolBinding]:
-        """Register all shared tools with strict schemas and security wrappers."""
+        """Register all organisational, memory, collaboration, MCP, connector, and execution tools."""
+
+        async def _assemble_team_handler(args: dict[str, Any], ctx: ExecutionContext) -> str:
+            objective = str(args.get("objective", "")).strip()
+            proj = str(args.get("project_slug") or "").strip() or None
+            custom_roles = args.get("custom_roles")
+            team = self.factory.assemble_team_for_objective(
+                objective=objective, project_slug=proj, custom_roles=custom_roles
+            )
+            if team:
+                ctx.project_slug = team[0].project_slug
+            return json.dumps(
+                {
+                    "project_slug": team[0].project_slug if team else (proj or "general"),
+                    "team_size": len(team),
+                    "agents": [
+                        {
+                            "agent_id": a.agent_id,
+                            "name": a.name,
+                            "role": a.role,
+                            "department": a.department,
+                            "assigned_skills": a.assigned_skills,
+                            "allowed_tools": a.allowed_tools,
+                        }
+                        for a in team
+                    ],
+                },
+                indent=2,
+            )
+
+        async def _create_agent_handler(args: dict[str, Any], ctx: ExecutionContext) -> str:
+            spec = self.factory.create_specialist(
+                role=str(args.get("role", "Specialist")).strip(),
+                department=str(args.get("department", "research")).strip(),
+                responsibility=str(args.get("responsibility", "")).strip(),
+                objective=str(args.get("objective", "")).strip(),
+                project_slug=str(args.get("project_slug") or ctx.project_slug or "general"),
+                name=args.get("name"),
+                agent_id=args.get("agent_id"),
+                extra_tools=args.get("extra_tools"),
+                extra_skills=args.get("extra_skills"),
+                custom_instructions=args.get("custom_instructions"),
+            )
+            return json.dumps(
+                {
+                    "agent_id": spec.agent_id,
+                    "role": spec.role,
+                    "department": spec.department,
+                    "assigned_skills": spec.assigned_skills,
+                    "allowed_tools": spec.allowed_tools,
+                    "project_slug": spec.project_slug,
+                },
+                indent=2,
+            )
+
+        async def _manage_agent_handler(args: dict[str, Any], ctx: ExecutionContext) -> str:
+            aid = str(args.get("agent_id", "")).strip()
+            action = str(args.get("action", "status")).lower().strip()
+            if action == "retire":
+                spec = self.registry.retire_agent(aid)
+                self.agents.pop(aid, None)
+            elif action == "reactivate":
+                spec = self.registry.reactivate_agent(aid)
+            elif action == "modify":
+                spec = self.registry.modify_agent(
+                    aid,
+                    instructions=args.get("instructions"),
+                    responsibility=args.get("responsibility"),
+                    add_skills=args.get("add_skills"),
+                    remove_skills=args.get("remove_skills"),
+                    grant_tools=args.get("grant_tools"),
+                    revoke_tools=args.get("revoke_tools"),
+                )
+            else:
+                spec = self.registry.get_agent(aid)
+            if not spec:
+                return f"Agent '{aid}' not found."
+            return json.dumps(
+                {
+                    "agent_id": spec.agent_id,
+                    "role": spec.role,
+                    "status": spec.status,
+                    "assigned_skills": spec.assigned_skills,
+                    "allowed_tools": spec.allowed_tools,
+                },
+                indent=2,
+            )
+
+        async def _list_org_agents_handler(args: dict[str, Any], ctx: ExecutionContext) -> str:
+            proj = args.get("project_slug")
+            status = args.get("status")
+            specs = self.registry.list_agents(project_slug=proj, status=status)
+            return json.dumps(
+                [
+                    {
+                        "agent_id": s.agent_id,
+                        "name": s.name,
+                        "role": s.role,
+                        "department": s.department,
+                        "project_slug": s.project_slug,
+                        "status": s.status,
+                        "assigned_skills": s.assigned_skills,
+                    }
+                    for s in specs
+                ],
+                indent=2,
+            )
 
         async def _delegate_handler(args: dict[str, Any], ctx: ExecutionContext) -> str:
             target = str(args.get("target_agent", "")).lower().strip()
             sub_task = str(args.get("instruction", "")).strip()
-            from_agent = ctx.call_stack[-1] if ctx.call_stack else "jarvis"
+            from_agent = ctx.call_stack[-1] if ctx.call_stack else "manager"
             res = await self.delegate(
                 from_agent=from_agent,
                 to_agent=target,
@@ -143,6 +299,140 @@ class Orchestrator:
                 },
                 indent=2,
             )
+
+        async def _convene_meeting_handler(args: dict[str, Any], ctx: ExecutionContext) -> str:
+            topic = str(args.get("topic", "")).strip()
+            participants = [str(p) for p in (args.get("participants") or [])]
+            proj = str(args.get("project_slug") or ctx.project_slug or "general")
+            rounds = int(args.get("max_rounds", 3))
+            summary = await self.collaboration.convene_meeting(
+                topic=topic,
+                participant_ids=participants,
+                ctx=ctx,
+                project_slug=proj,
+                max_rounds=rounds,
+            )
+            return json.dumps(
+                {
+                    "meeting_id": summary.meeting_id,
+                    "project_slug": summary.project_slug,
+                    "participants": summary.participants,
+                    "consensus": summary.consensus,
+                    "minority_opinions": summary.minority_opinions,
+                    "action_items": summary.action_items,
+                    "total_tokens": summary.total_tokens,
+                },
+                indent=2,
+            )
+
+        async def _send_agent_msg_handler(args: dict[str, Any], ctx: ExecutionContext) -> str:
+            to_agent = str(args.get("to_agent", "")).strip()
+            msg_type = str(args.get("message_type", "INFO_REQUEST")).strip()
+            content = str(args.get("content", "")).strip()
+            proj = str(args.get("project_slug") or ctx.project_slug or "general")
+            from_agent = ctx.call_stack[-1] if ctx.call_stack else "manager"
+            if args.get("expect_reply", True):
+                res = await self.collaboration.send_and_request_reply(
+                    from_agent=from_agent,
+                    to_agent=to_agent,
+                    message_type=msg_type,
+                    content=content,
+                    ctx=ctx,
+                    project_slug=proj,
+                )
+                return json.dumps(
+                    {"from": res.agent_name, "success": res.success, "reply": res.summary},
+                    indent=2,
+                )
+            msg = self.collaboration.post_message(
+                from_agent=from_agent,
+                to_agent=to_agent,
+                message_type=msg_type,
+                content=content,
+                project_slug=proj,
+                task_id=ctx.task_id,
+                depth=ctx.delegation_depth + 1,
+            )
+            return json.dumps({"message_id": msg.message_id, "status": "posted"}, indent=2)
+
+        async def _project_progress_handler(args: dict[str, Any], ctx: ExecutionContext) -> str:
+            proj = str(args.get("project_slug") or ctx.project_slug or "").strip()
+            agents = self.registry.list_agents(project_slug=slugify(proj) if proj else None)
+            tasks = self.tasks.list_tasks(limit=12)
+            proj_md = self.hermes.get_project_memory(proj) if proj else ""
+            msgs = self.collaboration.get_messages(project_slug=proj or None, limit=10)
+            return json.dumps(
+                {
+                    "project_slug": proj or "all",
+                    "agents": [
+                        {"agent_id": a.agent_id, "role": a.role, "status": a.status}
+                        for a in agents
+                    ],
+                    "recent_tasks": [
+                        {
+                            "task_id": t.task_id,
+                            "agent": t.assigned_agent,
+                            "status": t.status.value,
+                            "instruction": t.user_instruction[:100],
+                        }
+                        for t in tasks
+                    ],
+                    "recent_collaboration_messages": len(msgs),
+                    "project_memory_excerpt": proj_md[:2000],
+                },
+                indent=2,
+            )
+
+        async def _hermes_read_handler(args: dict[str, Any], ctx: ExecutionContext) -> str:
+            query = str(args.get("query", "")).strip()
+            proj = args.get("project_slug") or ctx.project_slug
+            agent = ctx.call_stack[-1] if ctx.call_stack else None
+            hits = self.hermes.retrieve_relevant_context(
+                query=query, project_slug=proj, agent_id=agent, max_chars=3600
+            )
+            return json.dumps(
+                [
+                    {"path": h.rel_path, "category": h.category, "title": h.title, "content": h.content}
+                    for h in hits
+                ],
+                indent=2,
+            )
+
+        async def _hermes_write_handler(args: dict[str, Any], ctx: ExecutionContext) -> str:
+            target = str(args.get("target", "core")).lower().strip()
+            content = str(args.get("content", "")).strip()
+            if target == "user":
+                self.hermes.update_user_profile(content)
+                return "Updated USER.md"
+            if target == "preference":
+                self.hermes.set_preference(str(args.get("key", "general")), content)
+                return "Updated preferences.md"
+            if target == "project":
+                slug = str(args.get("project_slug") or ctx.project_slug or "general")
+                sec = str(args.get("section", "Progress Notes"))
+                p = self.hermes.update_project_memory(slug, sec, content)
+                return f"Updated project memory: {p.name}"
+            if target == "decision":
+                self.hermes.record_decision(
+                    title=str(args.get("title", "Decision")),
+                    decision=content,
+                    rationale=str(args.get("rationale", "")),
+                    author=ctx.call_stack[-1] if ctx.call_stack else "manager",
+                    project_slug=str(args.get("project_slug") or ctx.project_slug or "general"),
+                )
+                return "Recorded decision in decisions.md"
+            if target == "knowledge":
+                p = self.hermes.write_knowledge(str(args.get("title", "notes")), content)
+                return f"Saved knowledge file: {p.name}"
+            self.hermes.update_core_memory(content)
+            return "Updated MEMORY.md"
+
+        async def _hermes_consolidate_handler(args: dict[str, Any], ctx: ExecutionContext) -> str:
+            return json.dumps(self.hermes.maintain_and_consolidate(), indent=2)
+
+        async def _discover_free_ai_handler(args: dict[str, Any], ctx: ExecutionContext) -> str:
+            res = await self.discovery.run_discovery_cycle()
+            return json.dumps(res, indent=2)
 
         async def _web_search_handler(args: dict[str, Any], ctx: ExecutionContext) -> str:
             query = str(args.get("query", "")).strip()
@@ -175,7 +465,7 @@ class Orchestrator:
 
         async def _python_exec_handler(args: dict[str, Any], ctx: ExecutionContext) -> str:
             code = str(args.get("code", ""))
-            agent = ctx.call_stack[-1] if ctx.call_stack else "stark"
+            agent = ctx.call_stack[-1] if ctx.call_stack else "manager"
             res = await self.python_runner.execute(
                 code=code, agent_name=agent, task_id=ctx.task_id
             )
@@ -193,7 +483,7 @@ class Orchestrator:
 
         async def _shell_exec_handler(args: dict[str, Any], ctx: ExecutionContext) -> str:
             cmd = str(args.get("command", ""))
-            agent = ctx.call_stack[-1] if ctx.call_stack else "stark"
+            agent = ctx.call_stack[-1] if ctx.call_stack else "manager"
             res = await self.shell_runner.execute_local(
                 command=cmd, agent_name=agent, task_id=ctx.task_id
             )
@@ -260,12 +550,14 @@ class Orchestrator:
             category = str(args.get("category", "agent")).lower().strip()
             topic = str(args.get("topic", "general")).strip()
             content = str(args.get("content", "")).strip()
-            agent = ctx.call_stack[-1] if ctx.call_stack else "jarvis"
+            agent = ctx.call_stack[-1] if ctx.call_stack else "manager"
             if category == "preference":
                 self.memory.set_preference(topic, content)
+                self.hermes.set_preference(topic, content)
                 return f"Stored user preference '{topic}'."
             if category == "project":
                 rec_id = self.memory.add_project_memory("default", topic, content)
+                self.hermes.update_project_memory(ctx.project_slug or "general", topic, content)
                 return f"Stored project memory id={rec_id}."
             if category == "decision":
                 rec_id = self.memory.add_decision(
@@ -275,6 +567,13 @@ class Orchestrator:
                     agent_name=agent,
                     task_id=ctx.task_id,
                 )
+                self.hermes.record_decision(
+                    title=topic,
+                    decision=content,
+                    rationale=str(args.get("rationale", "")),
+                    author=agent,
+                    project_slug=ctx.project_slug or "general",
+                )
                 return f"Stored decision id={rec_id}."
             rec_id = self.memory.add_agent_memory(
                 agent_name=agent,
@@ -282,11 +581,11 @@ class Orchestrator:
                 content=content,
                 importance=int(args.get("importance", 5)),
             )
+            self.hermes.append_agent_note(agent, f"{topic}: {content}")
             return f"Stored agent memory id={rec_id}."
 
         async def _mcp_list_handler(args: dict[str, Any], ctx: ExecutionContext) -> str:
-            statuses = self.mcp_manager.list_server_statuses()
-            return json.dumps(statuses, indent=2)
+            return json.dumps(self.mcp_manager.list_server_statuses(), indent=2)
 
         async def _mcp_registry_search_handler(args: dict[str, Any], ctx: ExecutionContext) -> str:
             query = str(args.get("query", "")).strip()
@@ -379,13 +678,12 @@ class Orchestrator:
         async def _box_tool_handler(args: dict[str, Any], ctx: ExecutionContext) -> str:
             tool = str(args.get("tool_name", "")).strip()
             tool_args = args.get("arguments") or {}
-            agent = ctx.call_stack[-1] if ctx.call_stack else "stark"
+            agent = ctx.call_stack[-1] if ctx.call_stack else "manager"
             if not self.box.is_connected():
                 ok, msg = await self.box.connect()
                 if not ok:
                     return f"Box unavailable: {msg}"
 
-            # Require owner approval for sensitive external Box commands if they look destructive/external
             cmd_preview = json.dumps(tool_args, default=str)
             level, reason = PermissionManager.check_command_safety(cmd_preview)
             if level.value == "blocked":
@@ -397,10 +695,10 @@ class Orchestrator:
                 task_id=ctx.task_id,
                 agent_name=agent,
             )
-            # Mark non-idempotent checkpoint if Box performed an external action
+            t_rec = self.tasks.get_task(ctx.task_id)
             self.tasks.save_checkpoint(
                 task_id=ctx.task_id,
-                step_index=len(self.tasks.get_task(ctx.task_id).steps if self.tasks.get_task(ctx.task_id) else []) + 1,
+                step_index=len(t_rec.steps if t_rec else []) + 1,
                 agent_name=agent,
                 state={"box_tool": tool, "args": tool_args},
                 idempotent=False,
@@ -419,7 +717,7 @@ class Orchestrator:
             if op_type not in SENSITIVE_OPERATION_CATEGORIES:
                 op_type = "irreversible_operation"
             desc = str(args.get("description", "Sensitive operation requires owner approval."))
-            agent = ctx.call_stack[-1] if ctx.call_stack else "jarvis"
+            agent = ctx.call_stack[-1] if ctx.call_stack else "manager"
             self.tasks.update_status(
                 ctx.task_id, TaskStatus.PAUSED, approval_required=True
             )
@@ -445,25 +743,194 @@ class Orchestrator:
         bindings = [
             ToolBinding(
                 definition=ToolDefinition(
-                    name="delegate_to_agent",
-                    description="Delegate a sub-task to a specialist agent (stark, friday, or bond) and receive a structured result.",
+                    name="assemble_project_team",
+                    description="Analyze an objective's complexity and dynamically create a proportional team of specialised agents equipped with matched skills & tools.",
                     parameters_schema={
                         "type": "object",
                         "properties": {
-                            "target_agent": {
-                                "type": "string",
-                                "enum": ["stark", "friday", "bond"],
-                                "description": "Specialist agent name.",
+                            "objective": {"type": "string"},
+                            "project_slug": {"type": "string"},
+                            "custom_roles": {
+                                "type": "array",
+                                "items": {"type": "object"},
                             },
-                            "instruction": {
+                        },
+                        "required": ["objective"],
+                    },
+                ),
+                handler=_assemble_team_handler,
+            ),
+            ToolBinding(
+                definition=ToolDefinition(
+                    name="create_specialist_agent",
+                    description="Create a single specialised agent with role, instructions, skills, tools, and memory scope.",
+                    parameters_schema={
+                        "type": "object",
+                        "properties": {
+                            "role": {"type": "string"},
+                            "department": {
                                 "type": "string",
-                                "description": "Clear, specific sub-task instruction.",
+                                "enum": ["research", "product_strategy", "engineering", "qa_security", "operations"],
                             },
+                            "responsibility": {"type": "string"},
+                            "objective": {"type": "string"},
+                            "project_slug": {"type": "string"},
+                            "name": {"type": "string"},
+                        },
+                        "required": ["role", "department", "responsibility", "objective"],
+                    },
+                ),
+                handler=_create_agent_handler,
+            ),
+            ToolBinding(
+                definition=ToolDefinition(
+                    name="manage_agent",
+                    description="Retire, reactivate, inspect, or modify a dynamic agent's instructions, skills, or tool permissions.",
+                    parameters_schema={
+                        "type": "object",
+                        "properties": {
+                            "agent_id": {"type": "string"},
+                            "action": {"type": "string", "enum": ["status", "retire", "reactivate", "modify"]},
+                            "instructions": {"type": "string"},
+                            "responsibility": {"type": "string"},
+                            "add_skills": {"type": "array", "items": {"type": "string"}},
+                            "remove_skills": {"type": "array", "items": {"type": "string"}},
+                            "grant_tools": {"type": "array", "items": {"type": "string"}},
+                            "revoke_tools": {"type": "array", "items": {"type": "string"}},
+                        },
+                        "required": ["agent_id", "action"],
+                    },
+                ),
+                handler=_manage_agent_handler,
+            ),
+            ToolBinding(
+                definition=ToolDefinition(
+                    name="list_organisation_agents",
+                    description="List all dynamically created specialist agents, optionally filtered by project_slug or status.",
+                    parameters_schema={
+                        "type": "object",
+                        "properties": {
+                            "project_slug": {"type": "string"},
+                            "status": {"type": "string"},
+                        },
+                    },
+                ),
+                handler=_list_org_agents_handler,
+            ),
+            ToolBinding(
+                definition=ToolDefinition(
+                    name="delegate_to_agent",
+                    description="Delegate a sub-task to any active dynamic specialist agent by agent_id.",
+                    parameters_schema={
+                        "type": "object",
+                        "properties": {
+                            "target_agent": {"type": "string"},
+                            "instruction": {"type": "string"},
                         },
                         "required": ["target_agent", "instruction"],
                     },
                 ),
                 handler=_delegate_handler,
+            ),
+            ToolBinding(
+                definition=ToolDefinition(
+                    name="convene_meeting",
+                    description="Convene a structured multi-round virtual meeting where specialists propose, critique each other constructively, and build consensus.",
+                    parameters_schema={
+                        "type": "object",
+                        "properties": {
+                            "topic": {"type": "string"},
+                            "participants": {"type": "array", "items": {"type": "string"}},
+                            "project_slug": {"type": "string"},
+                            "max_rounds": {"type": "integer", "default": 3},
+                        },
+                        "required": ["topic", "participants"],
+                    },
+                ),
+                handler=_convene_meeting_handler,
+            ),
+            ToolBinding(
+                definition=ToolDefinition(
+                    name="send_agent_message",
+                    description="Send a structured message (INFO_REQUEST, RESEARCH_FINDING, PEER_CRITIQUE, ESCALATION) to another agent or Manager.",
+                    parameters_schema={
+                        "type": "object",
+                        "properties": {
+                            "to_agent": {"type": "string"},
+                            "message_type": {"type": "string"},
+                            "content": {"type": "string"},
+                            "project_slug": {"type": "string"},
+                            "expect_reply": {"type": "boolean", "default": True},
+                        },
+                        "required": ["to_agent", "content"],
+                    },
+                ),
+                handler=_send_agent_msg_handler,
+            ),
+            ToolBinding(
+                definition=ToolDefinition(
+                    name="get_project_progress",
+                    description="Retrieve unified project status, team roster, recent tasks, collaboration messages, and project memory.",
+                    parameters_schema={
+                        "type": "object",
+                        "properties": {"project_slug": {"type": "string"}},
+                    },
+                ),
+                handler=_project_progress_handler,
+            ),
+            ToolBinding(
+                definition=ToolDefinition(
+                    name="memory_read",
+                    description="Selectively retrieve relevant Hermes Markdown project, decision, and knowledge files.",
+                    parameters_schema={
+                        "type": "object",
+                        "properties": {
+                            "query": {"type": "string"},
+                            "project_slug": {"type": "string"},
+                        },
+                        "required": ["query"],
+                    },
+                ),
+                handler=_hermes_read_handler,
+            ),
+            ToolBinding(
+                definition=ToolDefinition(
+                    name="memory_write",
+                    description="Persist important user info, preferences, project progress, decisions, or knowledge into Hermes Markdown memory.",
+                    parameters_schema={
+                        "type": "object",
+                        "properties": {
+                            "target": {
+                                "type": "string",
+                                "enum": ["core", "user", "preference", "project", "decision", "knowledge"],
+                            },
+                            "content": {"type": "string"},
+                            "key": {"type": "string"},
+                            "title": {"type": "string"},
+                            "section": {"type": "string"},
+                            "project_slug": {"type": "string"},
+                            "rationale": {"type": "string"},
+                        },
+                        "required": ["target", "content"],
+                    },
+                ),
+                handler=_hermes_write_handler,
+            ),
+            ToolBinding(
+                definition=ToolDefinition(
+                    name="memory_consolidate",
+                    description="Run Hermes memory maintenance (deduplicate, enforce char ceilings, reindex).",
+                    parameters_schema={"type": "object", "properties": {}},
+                ),
+                handler=_hermes_consolidate_handler,
+            ),
+            ToolBinding(
+                definition=ToolDefinition(
+                    name="discover_free_ai_providers",
+                    description="Run the autonomous Free AI API Discovery & Testing cycle and return newly verified models/sources.",
+                    parameters_schema={"type": "object", "properties": {}},
+                ),
+                handler=_discover_free_ai_handler,
             ),
             ToolBinding(
                 definition=ToolDefinition(
@@ -754,21 +1221,20 @@ class Orchestrator:
         instruction: str,
         ctx: ExecutionContext,
     ) -> AgentExecutionResult:
-        """Explicitly delegate work to another agent with loop, depth, call-count, and timeout guards."""
+        """Explicitly delegate work to any dynamic specialist or manager with loop, depth, call-count, and timeout guards."""
         target = to_agent.lower().strip()
-        if target not in self.agents:
+        worker = self.get_agent(target)
+        if worker is None:
             return AgentExecutionResult(
                 agent_name=target,
                 task_id=ctx.task_id,
                 success=False,
-                summary=f"Unknown agent '{to_agent}'.",
-                error=f"Unknown agent '{to_agent}'.",
+                summary=f"Unknown or retired agent '{to_agent}'.",
+                error=f"Unknown or retired agent '{to_agent}'.",
             )
 
         if target in ctx.call_stack:
-            msg = (
-                f"Circular delegation blocked: {' -> '.join(ctx.call_stack)} -> {target}."
-            )
+            msg = f"Circular delegation blocked: {' -> '.join(ctx.call_stack)} -> {target}."
             self.tasks.add_step(ctx.task_id, from_agent, "delegation_blocked", msg)
             return AgentExecutionResult(
                 agent_name=target,
@@ -810,14 +1276,13 @@ class Orchestrator:
             delegated_to=target,
         )
         if ctx.progress_callback:
-            await ctx.progress_callback(
-                f"{from_agent.upper()} delegated to {target.upper()}"
-            )
+            await ctx.progress_callback(f"{from_agent} delegated to {target}")
 
         child_ctx = ExecutionContext(
             task_id=ctx.task_id,
             session_id=f"{ctx.session_id}:{target}",
             user_id=ctx.user_id,
+            project_slug=ctx.project_slug,
             delegation_depth=next_depth,
             call_stack=[*ctx.call_stack, target],
             agent_call_count=ctx.agent_call_count,
@@ -828,7 +1293,7 @@ class Orchestrator:
 
         try:
             res = await asyncio.wait_for(
-                self.agents[target].run(
+                worker.run(
                     instruction=instruction,
                     ctx=child_ctx,
                     record_conversation=False,
@@ -850,9 +1315,13 @@ class Orchestrator:
                 idempotent=True,
                 external_action_completed=False,
             )
+            if res.success:
+                self.hermes.append_agent_note(
+                    target, f"Completed delegated task: {res.summary[:160]}"
+                )
             return res
         except asyncio.TimeoutError:
-            msg = f"Delegated execution to {target.upper()} timed out."
+            msg = f"Delegated execution to {target} timed out."
             return AgentExecutionResult(
                 agent_name=target,
                 task_id=ctx.task_id,
@@ -864,15 +1333,17 @@ class Orchestrator:
     async def execute_task(
         self,
         instruction: str,
-        agent_name: str = "jarvis",
+        agent_name: str = "manager",
         user_id: int | None = None,
         session_id: str = "telegram_main",
+        project_slug: str | None = None,
         progress_callback: Callable[[str], Awaitable[None]] | None = None,
     ) -> tuple[TaskRecord, AgentExecutionResult]:
-        """Create and run a tracked task for the chosen agent."""
+        """Create and run a tracked task routed by default through the Central Manager."""
         target = agent_name.lower().strip()
-        if target not in self.agents:
-            raise ValueError(f"Unknown agent '{agent_name}'.")
+        worker = self.get_agent(target)
+        if worker is None:
+            raise ValueError(f"Unknown or retired agent '{agent_name}'.")
 
         task = self.tasks.create_task(
             user_instruction=instruction,
@@ -884,6 +1355,7 @@ class Orchestrator:
             task_id=task.task_id,
             session_id=session_id,
             user_id=user_id,
+            project_slug=project_slug,
             delegation_depth=0,
             call_stack=[target],
             agent_call_count=1,
@@ -891,7 +1363,11 @@ class Orchestrator:
         )
 
         coro = asyncio.wait_for(
-            self.agents[target].run(instruction=instruction, ctx=ctx),
+            worker.run(
+                instruction=instruction,
+                ctx=ctx,
+                record_conversation=(target == "manager"),
+            ),
             timeout=self.settings.task_timeout_seconds,
         )
         async_task = asyncio.create_task(coro)
@@ -947,105 +1423,119 @@ class Orchestrator:
         objective: str,
         user_id: int | None = None,
         session_id: str = "telegram_team",
+        project_slug: str | None = None,
         progress_callback: Callable[[str], Awaitable[None]] | None = None,
     ) -> tuple[TaskRecord, AgentExecutionResult]:
-        """Run the structured multi-agent team pipeline: Jarvis -> Friday -> Bond -> Stark -> Jarvis."""
+        """Autonomously assemble a proportional specialist team, run a meeting, and synthesize deliverables."""
         task = self.tasks.create_task(
-            user_instruction=f"[TEAM] {objective}",
-            assigned_agent="jarvis",
+            user_instruction=f"[ORGANISATION] {objective}",
+            assigned_agent="manager",
             budget_limit=self.settings.default_task_token_budget,
         )
         self.tasks.update_status(task.task_id, TaskStatus.RUNNING)
+        team = self.factory.assemble_team_for_objective(
+            objective=objective, project_slug=project_slug
+        )
+        proj_slug = team[0].project_slug if team else slugify(project_slug or "general")
+
         ctx = ExecutionContext(
             task_id=task.task_id,
             session_id=session_id,
             user_id=user_id,
+            project_slug=proj_slug,
             delegation_depth=0,
-            call_stack=["jarvis"],
+            call_stack=["manager"],
             agent_call_count=1,
             progress_callback=progress_callback,
         )
 
-        async def _pipeline() -> AgentExecutionResult:
+        async def _org_pipeline() -> AgentExecutionResult:
             total_usage = TokenUsage()
             fallbacks: list[str] = []
 
-            if progress_callback:
-                await progress_callback("1/4 FRIDAY researching market & sources")
-            friday_res = await self.delegate(
-                "jarvis",
-                "friday",
-                f"Research the following objective, gather verifiable facts and URLs, and note any gaps:\n{objective}",
-                ctx,
-            )
-            total_usage = total_usage + friday_res.token_usage
-            fallbacks.extend(friday_res.fallback_notices)
-
-            if self.tasks.is_cancelled(task.task_id):
-                raise asyncio.CancelledError()
+            if not team:
+                if progress_callback:
+                    await progress_callback("Manager handling concise objective directly...")
+                return await self.manager.run(
+                    instruction=objective, ctx=ctx, record_conversation=True
+                )
 
             if progress_callback:
-                await progress_callback("2/4 BOND evaluating commercial viability & strategy")
-            bond_res = await self.delegate(
-                "jarvis",
-                "bond",
-                (
-                    f"Evaluate commercial viability, revenue model, risks, and market economics for:\n{objective}\n\n"
-                    f"Research findings from Friday:\n{friday_res.summary}"
-                ),
-                ctx,
-            )
-            total_usage = total_usage + bond_res.token_usage
-            fallbacks.extend(bond_res.fallback_notices)
+                roles_txt = ", ".join(a.role for a in team)
+                await progress_callback(
+                    f"Assembled {len(team)} specialists for `{proj_slug}`: {roles_txt}"
+                )
 
-            if self.tasks.is_cancelled(task.task_id):
-                raise asyncio.CancelledError()
+            # Have up to 4 core specialists execute initial domain work, then convene a peer-critique meeting
+            specialist_outputs: dict[str, str] = {}
+            lead_specialists = team[:4]
+            for spec in lead_specialists:
+                if self.tasks.is_cancelled(task.task_id):
+                    raise asyncio.CancelledError()
+                if progress_callback:
+                    await progress_callback(f"Delegating to {spec.role} ({spec.agent_id})")
+                d_res = await self.delegate(
+                    from_agent="manager",
+                    to_agent=spec.agent_id,
+                    instruction=(
+                        f"Project `{proj_slug}` Objective:\n{objective}\n\n"
+                        f"Execute your specialized responsibility ({spec.responsibility}). "
+                        f"Load your assigned skills ({', '.join(spec.assigned_skills) or 'as needed'}) and deliver concrete findings."
+                    ),
+                    ctx=ctx,
+                )
+                specialist_outputs[spec.agent_id] = d_res.summary
+                total_usage = total_usage + d_res.token_usage
+                fallbacks.extend(d_res.fallback_notices)
+
+            meeting_summary = None
+            if len(team) >= 2:
+                participants = [s.agent_id for s in team[:4]]
+                meeting_summary = await self.collaboration.convene_meeting(
+                    topic=f"Review & Critique Plan for: {objective}",
+                    participant_ids=participants,
+                    ctx=ctx,
+                    project_slug=proj_slug,
+                    max_rounds=2,
+                )
+                total_usage = total_usage + TokenUsage(total_tokens=meeting_summary.total_tokens)
 
             if progress_callback:
-                await progress_callback("3/4 STARK reviewing technical feasibility & architecture")
-            stark_res = await self.delegate(
-                "jarvis",
-                "stark",
-                (
-                    f"Review technical feasibility, architecture, implementation effort, and security risks for:\n{objective}\n\n"
-                    f"Research findings:\n{friday_res.summary}\n\n"
-                    f"Commercial plan:\n{bond_res.summary}"
-                ),
-                ctx,
-            )
-            total_usage = total_usage + stark_res.token_usage
-            fallbacks.extend(stark_res.fallback_notices)
+                await progress_callback("Manager finalizing executive deliverables...")
 
-            if self.tasks.is_cancelled(task.task_id):
-                raise asyncio.CancelledError()
-
-            if progress_callback:
-                await progress_callback("4/4 JARVIS synthesizing executive brief")
-            synthesis_prompt = (
-                f"Combine these specialist reports for the owner's objective:\n{objective}\n\n"
-                f"=== FRIDAY (Research) ===\n{friday_res.summary}\n\n"
-                f"=== BOND (Business & Finance) ===\n{bond_res.summary}\n\n"
-                f"=== STARK (Engineering & CTO) ===\n{stark_res.summary}\n\n"
-                "Provide a concise, unified executive synthesis with clear next steps, risks, and cited sources."
+            synth_prompt = (
+                f"Deliver the consolidated executive report for project `{proj_slug}`.\n"
+                f"Objective: {objective}\n\n"
+                f"Specialist Deliverables:\n{json.dumps(specialist_outputs, indent=2)}\n\n"
+                + (
+                    f"Meeting Consensus & Minority Opinions:\n{meeting_summary.consensus}\n"
+                    f"Minority Caveats: {meeting_summary.minority_opinions}"
+                    if meeting_summary
+                    else ""
+                )
             )
-            jarvis_res = await self.agents["jarvis"].run(
-                instruction=synthesis_prompt,
-                ctx=ctx,
-                record_conversation=True,
+            mgr_res = await self.manager.run(
+                instruction=synth_prompt, ctx=ctx, record_conversation=True
             )
-            total_usage = total_usage + jarvis_res.token_usage
-            fallbacks.extend(jarvis_res.fallback_notices)
-            jarvis_res.token_usage = total_usage
-            jarvis_res.fallback_notices = list(dict.fromkeys(fallbacks))
-            jarvis_res.data = {
-                "friday": friday_res.summary,
-                "bond": bond_res.summary,
-                "stark": stark_res.summary,
+            total_usage = total_usage + mgr_res.token_usage
+            fallbacks.extend(mgr_res.fallback_notices)
+            mgr_res.token_usage = total_usage
+            mgr_res.fallback_notices = list(dict.fromkeys(fallbacks))
+            mgr_res.data = {
+                "project_slug": proj_slug,
+                "team": [s.agent_id for s in team],
+                "specialists": specialist_outputs,
+                "meeting_id": meeting_summary.meeting_id if meeting_summary else None,
             }
-            return jarvis_res
+            self.hermes.update_project_memory(
+                proj_slug,
+                "Progress Notes",
+                f"Completed coordinated run with {len(team)} agents; consensus recorded.",
+            )
+            return mgr_res
 
         async_task = asyncio.create_task(
-            asyncio.wait_for(_pipeline(), timeout=self.settings.task_timeout_seconds)
+            asyncio.wait_for(_org_pipeline(), timeout=self.settings.task_timeout_seconds)
         )
         self.tasks.register_asyncio_task(task.task_id, async_task)
         try:
@@ -1071,10 +1561,10 @@ class Orchestrator:
             return (
                 self.tasks.get_task(task.task_id) or task,
                 AgentExecutionResult(
-                    agent_name="jarvis",
+                    agent_name="manager",
                     task_id=task.task_id,
                     success=False,
-                    summary="Team task cancelled.",
+                    summary="Project task cancelled.",
                     error="Cancelled",
                 ),
             )
@@ -1084,10 +1574,10 @@ class Orchestrator:
             return (
                 self.tasks.get_task(task.task_id) or task,
                 AgentExecutionResult(
-                    agent_name="jarvis",
+                    agent_name="manager",
                     task_id=task.task_id,
                     success=False,
-                    summary=f"Team task failed: {safe_err}",
+                    summary=f"Organisation task failed: {safe_err}",
                     error=safe_err,
                 ),
             )

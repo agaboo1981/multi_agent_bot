@@ -73,8 +73,8 @@ class TaskManager:
     def create_task(
         self,
         user_instruction: str,
-        assigned_agent: str = "jarvis",
-        budget_limit: int = 40000,
+        assigned_agent: str = "manager",
+        budget_limit: int = 80000,
     ) -> TaskRecord:
         task_id = f"task_{uuid.uuid4().hex[:8]}"
         now = self._now()

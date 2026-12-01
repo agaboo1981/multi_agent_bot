@@ -1,8 +1,8 @@
 ---
 name: nigerian_market_analysis
 description: Structured framework for evaluating Nigerian business, fintech, FX, regulatory, and unit economics dynamics.
-allowed_agents: [bond, jarvis]
-triggers: [nigeria, naira, ngn, lagos, abuja, cbn, paystack, flutterwave, nigerian market]
+allowed_agents: []
+triggers: [nigeria, naira, ngn, lagos, abuja, cbn, paystack, flutterwave, nigerian market, fintech, business, revenue, unit economics, market]
 ---
 
 # Nigerian Market & Commercial Analysis Skill

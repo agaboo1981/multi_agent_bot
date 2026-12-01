@@ -50,7 +50,7 @@ class TelegramControlCentre:
         self.secrets = orchestrator.secrets
         self.settings = orchestrator.settings
         self.bot_token = bot_token or self.secrets.get("TELEGRAM_BOT_TOKEN")
-        self.active_agent: str = "jarvis"
+        self.active_agent: str = "manager"
         self.application: Application | None = None
         self._owner_chat_id: int | None = self.settings.telegram_owner_id
 
@@ -176,6 +176,26 @@ class TelegramControlCentre:
             reply_markup=keyboard,
         )
 
+    async def send_proactive_notice(self, text: str) -> None:
+        """Send an asynchronous system notification to the owner chat."""
+        if not self.application or not self._owner_chat_id:
+            return
+        safe = self.secrets.redact(text)
+        chunks = split_telegram_message(markdown_to_telegram_html(safe))
+        for chunk in chunks:
+            try:
+                await self.application.bot.send_message(
+                    chat_id=self._owner_chat_id,
+                    text=chunk,
+                    parse_mode=ParseMode.HTML,
+                )
+            except Exception as exc:
+                logger.warning("Proactive HTML send failed, falling back to plain text: %s", exc)
+                await self.application.bot.send_message(
+                    chat_id=self._owner_chat_id,
+                    text=safe[:4000],
+                )
+
     # ---- Command Handlers ----
 
     async def handle_start(
@@ -189,14 +209,16 @@ class TelegramControlCentre:
             for name, (ok, msg) in prov_status.items()
         ]
         box_st = self.orchestrator.box.status_dict()
+        dyn_count = len(self.orchestrator.registry.list_agents(status="active"))
         text = (
-            "🤖 Personal Multi-Agent AI Operating System\n"
-            f"Active Agent: {self.active_agent.upper()}\n"
+            "🤖 Autonomous Multi-Agent AI Operating System\n"
+            f"Central Manager: `MANAGER` | Active Target: `{self.active_agent}`\n"
+            f"Active Dynamic Specialists: {dyn_count}\n"
             f"Storage: {self.settings.base_data_dir}\n\n"
             "AI Providers:\n" + "\n".join(prov_lines) + "\n\n"
             f"Simular Box: {'✅ Connected' if box_st['connected'] else '⚠️ ' + box_st['status']}\n\n"
-            "Type any message to chat, use `@stark` / `@friday` / `@bond` to address a specialist directly, "
-            "or run /help for all commands."
+            "Describe any goal directly, use `/team <objective>` to assemble a multi-agent team, "
+            "`@<agent_id>` to message a specialist, or /help for all commands."
         )
         await self._send_safe_text(update.effective_message, text)
 
@@ -209,23 +231,27 @@ class TelegramControlCentre:
             "📖 **Control Centre Commands**\n"
             "/start — System dashboard & health\n"
             "/help — Command reference\n"
-            "/agents — List Jarvis, Stark, Friday, Bond & their models\n"
+            "/agents — List Central Manager & dynamically assembled specialists\n"
             "/status — Tasks, providers, Box MCP, and token usage\n"
-            "/models [agent provider model] — Inspect or update agent models\n"
-            "/switch `<agent>` — Switch default chat agent\n"
+            "/models `[agent provider model]` — Inspect/update models & smart router\n"
+            "/switch `<agent_id>` — Switch default chat target (`manager` or dynamic ID)\n"
             "/task `<instruction>` — Run a tracked task\n"
-            "/team `<objective>` — Run multi-agent team pipeline\n"
+            "/team `<objective>` — Dynamically assemble & run an AI organisation team\n"
+            "/meeting `[project_slug] <topic>` — Hold a multi-round virtual meeting & critique\n"
+            "/bots `[list|create|register|stop|forward]` — Sub-bot factory & alerting\n"
+            "/discover `[status]` — Run or inspect Free AI API Discovery & Testing\n"
+            "/autonomy `[status|enable|disable|run]` — Inspect or control background jobs\n"
             "/mcp `[list|search|add|connect|remove|tools|auth]` — Universal MCP Hub\n"
             "/connectors `[list|add|auth|call]` — Direct REST & Webhook Connectors\n"
-            "/memory `<search|list|delete|update>` — Inspect/manage SQLite memory\n"
+            "/memory `<search|list|delete|update|hermes>` — Inspect SQLite & Hermes Markdown memory\n"
             "/files `[list|get <name>]` — List or download Drive files\n"
             "/skills `[list|info <name>|add <name> <md>]` — Manage SKILL.md skills\n"
             "/approve `<id>` / `/reject <id>` — Approve or reject sensitive actions\n"
             "/cancel `<task_id>` — Cancel running or paused task\n"
             "/box_auth `[callback_url]` — Start or complete Box OAuth flow\n"
-            "/backup `[restore]` — Encrypt & sync SQLite memory/vault to cloud backup\n"
+            "/backup `[restore]` — Encrypt & sync SQLite + Hermes memory to cloud backup\n"
             "/update `[git_repo_url]` — Pull updates from Git or upload `.tar.gz`\n\n"
-            "Shortcuts: prefix any message with `@stark`, `@friday`, `@bond`, or `@jarvis`, "
+            "Shortcuts: prefix any message with `@<agent_id>` to message a specialist directly, "
             "or paste a `{\"mcpServers\": ...}` JSON block to auto-connect MCP servers."
         )
         await self._send_safe_text(update.effective_message, text)
@@ -235,15 +261,27 @@ class TelegramControlCentre:
     ) -> None:
         if not await self._guard_owner(update):
             return
-        lines = ["👥 Configured Agents:"]
-        for name, agent in self.orchestrator.agents.items():
-            cfg = self.orchestrator.gateway.get_agent_config(name)
-            marker = " (ACTIVE)" if name == self.active_agent else ""
-            lines.append(
-                f"• {name.upper()}{marker} — {agent.role}\n"
-                f"  Provider: {cfg.provider} | Model: {cfg.model} | Max tokens: {cfg.max_output_tokens}\n"
-                f"  Tools: {', '.join(sorted(agent.permitted_tool_names))}"
-            )
+        mgr = self.orchestrator.manager
+        mgr_cfg = self.orchestrator.gateway.get_agent_config("manager")
+        marker = " (ACTIVE)" if self.active_agent == "manager" else ""
+        lines = [
+            "🏛️ **Central Coordinator:**",
+            f"• `manager`{marker} — {mgr.role}\n"
+            f"  Provider: {mgr_cfg.provider} | Model: {mgr_cfg.model}\n"
+            f"  Tools: {', '.join(sorted(mgr.permitted_tool_names))}",
+        ]
+        dyn = self.orchestrator.registry.list_agents()
+        lines.append(f"\n👥 **Dynamic Specialists ({len(dyn)}):**")
+        if not dyn:
+            lines.append("• (none created yet — describe a complex project or run `/team <objective>`)")
+        else:
+            for spec in dyn[:20]:
+                m = " (ACTIVE)" if spec.agent_id == self.active_agent else ""
+                proj = f" | proj={spec.project_slug}" if spec.project_slug else ""
+                lines.append(
+                    f"• `{spec.agent_id}`{m} [{spec.status}] — {spec.role} ({spec.department}{proj})\n"
+                    f"  Skills: {', '.join(spec.assigned_skills) or '(none)'} | Tools: {', '.join(spec.allowed_tools)}"
+                )
         await self._send_safe_text(update.effective_message, "\n".join(lines))
 
     async def handle_status(
@@ -292,10 +330,11 @@ class TelegramControlCentre:
         if len(args) >= 3:
             agent_name, provider_name = args[0].lower(), args[1].lower()
             model_name = " ".join(args[2:])
-            if agent_name not in self.orchestrator.agents:
+            target_obj = self.orchestrator.get_agent(agent_name)
+            if target_obj is None:
                 await self._send_safe_text(
                     update.effective_message,
-                    f"Unknown agent '{agent_name}'. Choose: jarvis, stark, friday, bond.",
+                    f"Unknown agent '{agent_name}'. Use `/agents` to see `manager` and active dynamic IDs.",
                 )
                 return
             try:
@@ -304,22 +343,42 @@ class TelegramControlCentre:
                 )
                 await self._send_safe_text(
                     update.effective_message,
-                    f"✅ Updated {agent_name.upper()} to provider={cfg.provider}, model={cfg.model} (saved to Drive).",
+                    f"✅ Updated `{agent_name}` to provider={cfg.provider}, model={cfg.model}.",
                 )
             except Exception as exc:
                 await self._send_safe_text(update.effective_message, f"❌ Failed: {exc}")
             return
 
-        # Show current configuration and discovered models
-        lines = ["🧠 Model Configuration (change via `/models <agent> <provider> <model>`):"]
-        for name in self.orchestrator.agents:
-            cfg = self.orchestrator.gateway.get_agent_config(name)
-            lines.append(f"- {name.upper()}: {cfg.provider} / {cfg.model}")
+        # Show current configuration, CLI capabilities, router profiles, and discovered models
+        from multi_agent_system.providers.cli_oauth_adapter import inspect_official_cli_capabilities
+
+        lines = [
+            f"🧠 Model Configuration (auto_routing={'ON' if self.settings.auto_routing_enabled else 'OFF'}; change via `/models <agent> <provider> <model>`):"
+        ]
+        mgr_cfg = self.orchestrator.gateway.get_agent_config("manager")
+        lines.append(f"- MANAGER: {mgr_cfg.provider} / {mgr_cfg.model}")
+        for spec in self.orchestrator.registry.list_agents(status="active")[:10]:
+            cfg = self.orchestrator.gateway.get_agent_config(spec.agent_id)
+            lines.append(f"- {spec.agent_id} ({spec.role}): {cfg.provider} / {cfg.model}")
+
+        caps = inspect_official_cli_capabilities()
+        lines.append(
+            "\nOfficial CLI Adapters: "
+            + ", ".join(f"{k}={'✅' if v['available'] else '❌'}" for k, v in caps.items())
+        )
+
+        routed = self.orchestrator.gateway.router.list_models()[:12]
+        if routed:
+            lines.append("\nRegistered Router Profiles:")
+            for p in routed:
+                lines.append(
+                    f"- {p.provider}/{p.model_id} [{'free' if p.is_free else 'paid'}] ctx={p.context_window} cost={p.cost_tier}"
+                )
 
         discovered = await self.orchestrator.gateway.list_models()
         lines.append("\nDiscovered Provider Models (sample):")
         for prov, models in discovered.items():
-            sample = ", ".join(models[:8]) if models else "(unavailable or not configured)"
+            sample = ", ".join(models[:6]) if models else "(unavailable or not configured)"
             lines.append(f"- {prov}: {sample}")
         await self._send_safe_text(update.effective_message, "\n".join(lines))
 
@@ -332,20 +391,21 @@ class TelegramControlCentre:
         if not args:
             await self._send_safe_text(
                 update.effective_message,
-                f"Active agent is {self.active_agent.upper()}. Usage: /switch <jarvis|stark|friday|bond>",
+                f"Active agent is `{self.active_agent}`. Usage: `/switch <manager | dynamic_agent_id>` (see `/agents`).",
             )
             return
         target = args[0].lower().lstrip("@")
-        if target not in self.orchestrator.agents:
+        target_agent = self.orchestrator.get_agent(target)
+        if target_agent is None:
             await self._send_safe_text(
                 update.effective_message,
-                f"Unknown agent '{target}'. Valid: jarvis, stark, friday, bond.",
+                f"Unknown agent '{target}'. Valid: `manager` or any active ID listed in `/agents`.",
             )
             return
         self.active_agent = target
         await self._send_safe_text(
             update.effective_message,
-            f"✅ Switched active agent to {target.upper()} ({self.orchestrator.agents[target].role}).",
+            f"✅ Switched active chat target to `{target}` ({target_agent.role}).",
         )
 
     async def _send_task_result(
@@ -510,11 +570,47 @@ class TelegramControlCentre:
             await self._send_safe_text(
                 update.effective_message,
                 "Usage:\n/memory search <query>\n/memory list <preference|agent|project|decision|conversation>\n"
-                "/memory update <category> <id> <new_text>\n/memory delete <category> <id>",
+                "/memory update <category> <id> <new_text>\n/memory delete <category> <id>\n"
+                "/memory hermes <snapshot|consolidate|read <query>>",
             )
             return
         sub = args[0].lower()
         mem = self.orchestrator.memory
+        if sub == "hermes":
+            h_sub = args[1].lower() if len(args) > 1 else "snapshot"
+            hermes = self.orchestrator.hermes
+            if h_sub == "snapshot":
+                await self._send_safe_text(
+                    update.effective_message,
+                    "🧠 **Hermes Memory Frozen Snapshot:**\n" + hermes.get_frozen_snapshot(),
+                )
+            elif h_sub == "consolidate":
+                stats = hermes.maintain_and_consolidate()
+                await self._send_safe_text(
+                    update.effective_message,
+                    f"🧹 **Hermes Memory Maintenance Complete:** `{stats}`",
+                )
+            elif h_sub == "read":
+                q = " ".join(args[2:]).strip()
+                hits = hermes.retrieve_relevant_context(q or "overview")
+                body = (
+                    "\n".join(
+                        f"- **{m.title}** (`{m.rel_path}`, score={m.score:.1f}):\n{m.content[:400]}"
+                        for m in hits
+                    )
+                    if hits
+                    else "(no matching entries)"
+                )
+                await self._send_safe_text(
+                    update.effective_message,
+                    "🔍 **Hermes Selective Retrieval:**\n" + body,
+                )
+            else:
+                await self._send_safe_text(
+                    update.effective_message,
+                    "Usage: `/memory hermes <snapshot|consolidate|read <query>>`",
+                )
+            return
         if sub == "search":
             q = " ".join(args[1:]).strip()
             hits = mem.search_memories(q, limit=10)
@@ -630,6 +726,51 @@ class TelegramControlCentre:
                 "Usage: /skills [list | info <name> | add <name> <markdown>]",
             )
 
+    async def _apply_approval_side_effects(self, req: Any, approved: bool) -> str:
+        """Apply post-approval side effects such as activating discovered external AI providers."""
+        if not req:
+            return ""
+        if req.task_id == "ai_discovery" and isinstance(req.payload, dict):
+            prov = str(req.payload.get("provider", "")).strip()
+            model_id = str(req.payload.get("model_id", "")).strip()
+            base_url = str(req.payload.get("base_url", "")).strip()
+            cand_id = str(req.payload.get("candidate_id", "")).strip()
+            if approved and prov and model_id and base_url:
+                from multi_agent_system.core.model_router import ModelProfile
+
+                self.orchestrator.gateway.register_external_provider(
+                    ModelProfile(
+                        registry_id=f"{prov}:{model_id}",
+                        provider=prov,
+                        model_id=model_id,
+                        base_url=base_url,
+                        is_free=True,
+                        supports_tools=bool(req.payload.get("supports_tools", True)),
+                        context_window=int(req.payload.get("context_window", 32768) or 32768),
+                        cost_tier=0,
+                        avg_latency_ms=float(req.payload.get("latency_ms", 0) or 0),
+                        status="active",
+                    ),
+                    api_key=(
+                        self.secrets.get(req.payload["api_key_secret_name"])
+                        if req.payload.get("api_key_secret_name")
+                        else None
+                    ),
+                )
+                if cand_id:
+                    self.orchestrator.db.execute(
+                        "UPDATE discovered_providers SET approval_status='approved' WHERE candidate_id=?",
+                        (cand_id,),
+                    )
+                return f"\n🚀 Registered `{prov}/{model_id}` into active ModelGateway & ModelRouter."
+            elif not approved and cand_id:
+                self.orchestrator.db.execute(
+                    "UPDATE discovered_providers SET approval_status='rejected' WHERE candidate_id=?",
+                    (cand_id,),
+                )
+                return "\nMarked discovered provider candidate as rejected."
+        return ""
+
     async def handle_approve(
         self, update: Update, context: ContextTypes.DEFAULT_TYPE
     ) -> None:
@@ -653,9 +794,10 @@ class TelegramControlCentre:
                 update.effective_message, f"Approval ID '{args[0]}' not found."
             )
             return
+        note = await self._apply_approval_side_effects(req, approved=True)
         await self._send_safe_text(
             update.effective_message,
-            f"✅ Approved `{req.approval_id}` for task `{req.task_id}`.",
+            f"✅ Approved `{req.approval_id}` for task `{req.task_id}`.{note}",
         )
 
     async def handle_reject(
@@ -673,9 +815,10 @@ class TelegramControlCentre:
                 update.effective_message, f"Approval ID '{args[0]}' not found."
             )
             return
+        note = await self._apply_approval_side_effects(req, approved=False)
         await self._send_safe_text(
             update.effective_message,
-            f"❌ Rejected `{req.approval_id}` for task `{req.task_id}`.",
+            f"❌ Rejected `{req.approval_id}` for task `{req.task_id}`.{note}",
         )
 
     async def handle_cancel(
@@ -733,24 +876,27 @@ class TelegramControlCentre:
 
     async def _post_update_refresh(self) -> tuple[list[str], tuple[bool, str] | None]:
         """Deep hot-reload: reload modules, rebind classes, rebuild tools/agents, and resync handlers."""
-        from multi_agent_system.agents import (
-            BondAgent,
-            FridayAgent,
-            JarvisAgent,
-            StarkAgent,
-        )
+        from multi_agent_system.agents.manager import ManagerAgent
+        from multi_agent_system.core import agent_factory as _af_mod
+        from multi_agent_system.core import agent_registry as _ar_mod
+        from multi_agent_system.core import ai_discovery as _disc_mod
+        from multi_agent_system.core import collaboration as _col_mod
         from multi_agent_system.core import model_gateway as _gw_mod
+        from multi_agent_system.core import model_router as _mr_mod
         from multi_agent_system.core import orchestrator as _orch_mod
         from multi_agent_system.core import permissions as _perm_mod
+        from multi_agent_system.core import scheduler as _sched_mod
         from multi_agent_system.core import task_manager as _tm_mod
         from multi_agent_system.core.updater import hot_reload_modules
         from multi_agent_system.files import file_manager as _fm_mod
+        from multi_agent_system.integrations import bot_factory as _bf_mod
         from multi_agent_system.integrations import box_mcp as _box_mod
         from multi_agent_system.integrations import connectors as _conn_mod
         from multi_agent_system.integrations import mcp_catalog as _cat_mod
         from multi_agent_system.integrations import mcp_manager as _mcp_mod
         from multi_agent_system.integrations import telegram as _tg_mod
         from multi_agent_system.integrations import web_research as _web_mod
+        from multi_agent_system.memory import hermes_memory as _hm_mod
         from multi_agent_system.skills import skill_manager as _sm_mod
 
         reloaded = hot_reload_modules()
@@ -759,10 +905,18 @@ class TelegramControlCentre:
         self.__class__ = _tg_mod.TelegramControlCentre
         orch.__class__ = _orch_mod.Orchestrator
         orch.gateway.__class__ = _gw_mod.ModelGateway
+        orch.gateway.router.__class__ = _mr_mod.ModelRouter
         orch.permissions.__class__ = _perm_mod.PermissionManager
         orch.tasks.__class__ = _tm_mod.TaskManager
         orch.files.__class__ = _fm_mod.FileManager
         orch.skills.__class__ = _sm_mod.SkillManager
+        orch.hermes.__class__ = _hm_mod.HermesMemoryEngine
+        orch.registry.__class__ = _ar_mod.AgentRegistry
+        orch.factory.__class__ = _af_mod.AgentFactory
+        orch.collaboration.__class__ = _col_mod.CollaborationEngine
+        orch.discovery.__class__ = _disc_mod.AIDiscoveryService
+        orch.scheduler.__class__ = _sched_mod.BackgroundScheduler
+        orch.bot_factory.__class__ = _bf_mod.TelegramBotFactory
         orch.mcp_manager.__class__ = _mcp_mod.MCPManager
         orch.mcp_catalog.__class__ = _cat_mod.MCPCatalog
         orch.connectors.__class__ = _conn_mod.ConnectorManager
@@ -770,22 +924,22 @@ class TelegramControlCentre:
         orch.web_research.__class__ = _web_mod.WebResearchAdapter
         orch.secrets.load_vault_secrets(orch.db)
 
-        # Rebuild tool registry and re-instantiate agent personas with updated prompts/tools
+        # Rebuild tool registry and re-instantiate Central Manager & dynamic resolver
         orch.tool_registry = orch._build_tool_registry()
-        orch.agents = {
-            "jarvis": JarvisAgent(
-                orch.gateway, orch.memory, orch.skills, orch.tasks, orch.permissions, orch.tool_registry
-            ),
-            "stark": StarkAgent(
-                orch.gateway, orch.memory, orch.skills, orch.tasks, orch.permissions, orch.tool_registry
-            ),
-            "friday": FridayAgent(
-                orch.gateway, orch.memory, orch.skills, orch.tasks, orch.permissions, orch.tool_registry
-            ),
-            "bond": BondAgent(
-                orch.gateway, orch.memory, orch.skills, orch.tasks, orch.permissions, orch.tool_registry
-            ),
-        }
+        orch.manager = ManagerAgent(
+            gateway=orch.gateway,
+            memory=orch.memory,
+            skills=orch.skills,
+            tasks=orch.tasks,
+            permissions=orch.permissions,
+            tool_registry=orch.tool_registry,
+            hermes_memory=orch.hermes,
+            registry=orch.registry,
+            factory=orch.factory,
+            collaboration=orch.collaboration,
+        )
+        orch.agents = {"manager": orch.manager}
+        orch.collaboration.invoke_agent_fn = orch._invoke_any_agent
         orch.skills.discover_skills()
 
         if self.application is not None:
@@ -1097,12 +1251,229 @@ class TelegramControlCentre:
         if action in ("approve", "reject") and apr_id:
             approved = action == "approve"
             req = self.orchestrator.permissions.resolve_approval(apr_id, approved=approved)
+            note = await self._apply_approval_side_effects(req, approved=approved) if req else ""
             status_txt = (
-                f"{'✅ APPROVED' if approved else '❌ REJECTED'} `{apr_id}`"
+                f"{'✅ APPROVED' if approved else '❌ REJECTED'} `{apr_id}`{note}"
                 if req
                 else f"Approval `{apr_id}` not found."
             )
             await query.edit_message_text(text=status_txt)
+
+    async def handle_meeting(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        if not await self._guard_owner(update):
+            return
+        args = context.args or []
+        if not args:
+            await self._send_safe_text(
+                update.effective_message,
+                "Usage: `/meeting <topic>` or `/meeting <project_slug> <topic>`",
+            )
+            return
+
+        active_specs = self.orchestrator.registry.list_agents(status="active")
+        known_projects = {s.project_slug for s in active_specs if s.project_slug}
+        if len(args) >= 2 and args[0].lower() in known_projects:
+            project_slug = args[0].lower()
+            topic = " ".join(args[1:]).strip()
+            participants = [
+                s.agent_id for s in active_specs if s.project_slug == project_slug
+            ]
+        else:
+            project_slug = next((s.project_slug for s in active_specs if s.project_slug), "general")
+            topic = " ".join(args).strip()
+            participants = [s.agent_id for s in active_specs[:4]]
+
+        if not participants:
+            await self._send_safe_text(
+                update.effective_message,
+                "⚠️ No active dynamic specialists found yet. Run `/team <objective>` first or ask Manager to assemble a team.",
+            )
+            return
+
+        from multi_agent_system.agents.base_agent import ExecutionContext
+        from multi_agent_system.core.task_manager import TaskStatus
+
+        task = self.orchestrator.tasks.create_task(
+            user_instruction=f"Meeting: {topic}",
+            assigned_agent="manager",
+            user_id=update.effective_user.id if update.effective_user else None,
+        )
+        self.orchestrator.tasks.update_status(task.task_id, TaskStatus.RUNNING, progress_pct=15)
+        bubble = self._create_thought_bubble(
+            update.effective_message, initial_label=f"Convening meeting ({len(participants)} specialists)..."
+        )
+        await bubble.start()
+        try:
+            ctx = ExecutionContext(
+                task_id=task.task_id,
+                session_id="telegram_meeting",
+                user_id=update.effective_user.id if update.effective_user else None,
+                project_slug=project_slug,
+                progress_callback=bubble.push_step,
+            )
+            summary = await self.orchestrator.collaboration.convene_meeting(
+                topic=topic,
+                participant_ids=participants,
+                ctx=ctx,
+                project_slug=project_slug,
+            )
+            self.orchestrator.tasks.update_status(
+                task.task_id,
+                TaskStatus.COMPLETED,
+                progress_pct=100,
+                result_summary=summary.consensus[:1000],
+            )
+            minority_txt = (
+                "\n".join(f"- {m}" for m in summary.minority_opinions)
+                if summary.minority_opinions
+                else "(none)"
+            )
+            text = (
+                f"🏛️ **Meeting Summary (`{summary.meeting_id}` | project=`{project_slug}`)**\n"
+                f"**Participants:** {', '.join(summary.participants)}\n"
+                f"**Rounds:** {len(summary.rounds)} | **Tokens:** {summary.total_tokens}\n\n"
+                f"**Consensus & Decision:**\n{summary.consensus}\n\n"
+                f"**Minority / Open Risks:**\n{minority_txt}"
+            )
+            await bubble.finish(text)
+        except Exception as exc:
+            self.orchestrator.tasks.update_status(task.task_id, TaskStatus.FAILED, error_message=str(exc))
+            await bubble.finish(f"❌ Meeting failed: {exc}")
+
+    async def handle_bots(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        if not await self._guard_owner(update):
+            return
+        args = context.args or []
+        sub = args[0].lower() if args else "list"
+        bf = self.orchestrator.bot_factory
+
+        if sub == "list":
+            bots = bf.list_sub_bots()
+            lines = [
+                f"• @{b.username} (`{b.bot_id}`) role=`{b.role_or_department}` agent=`{b.assigned_agent_id}` status=`{b.status}` forward={'ON' if b.forwarding_enabled else 'OFF'}"
+                for b in bots
+            ] or ["(no sub-bots registered yet)"]
+            await self._send_safe_text(
+                update.effective_message,
+                "🤖 **Connected Sub-Bots:**\n"
+                + "\n".join(lines)
+                + "\n\nCommands: `/bots create <role>`, `/bots register <role> <BOT_TOKEN> [agent_id]`, `/bots stop <bot_id>`, `/bots forward <bot_or_role> <on|off>`",
+            )
+        elif sub == "create" and len(args) >= 2:
+            role = " ".join(args[1:]).strip()
+            await self._send_safe_text(update.effective_message, bf.botfather_instructions(role))
+        elif sub == "register" and len(args) >= 3:
+            role = args[1]
+            token = args[2]
+            assigned_agent = args[3] if len(args) >= 4 else "manager"
+            await self._delete_secret_message(update)
+            try:
+                rec = await bf.register_sub_bot(
+                    role_or_department=role,
+                    bot_token=token,
+                    assigned_agent_id=assigned_agent,
+                    start_polling=True,
+                )
+                await self._auto_cloud_backup()
+                await self._send_safe_text(
+                    update.effective_message,
+                    f"✅ Sub-bot @{rec.username} (`{rec.bot_id}`) registered for `{rec.role_or_department}` -> `{rec.assigned_agent_id}` and polling live! (Token message deleted & encrypted.)",
+                )
+            except Exception as exc:
+                await self._send_safe_text(update.effective_message, f"❌ Failed registering sub-bot: {exc}")
+        elif sub == "stop" and len(args) >= 2:
+            ok = await bf.stop_sub_bot(args[1])
+            await self._send_safe_text(
+                update.effective_message,
+                f"✅ Stopped sub-bot `{args[1]}`." if ok else f"Sub-bot `{args[1]}` not found.",
+            )
+        elif sub == "forward" and len(args) >= 3:
+            enabled = args[2].lower() in {"on", "true", "yes", "1"}
+            ok = bf.set_forwarding(args[1], enabled)
+            await self._send_safe_text(
+                update.effective_message,
+                f"✅ Forwarding {'ENABLED' if enabled else 'DISABLED'} for `{args[1]}`."
+                if ok
+                else f"Sub-bot matching `{args[1]}` not found.",
+            )
+        else:
+            await self._send_safe_text(
+                update.effective_message,
+                "Usage: `/bots [list | create <role> | register <role> <token> [agent_id] | stop <bot_id> | forward <name> <on|off>]`",
+            )
+
+    async def handle_discover(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        if not await self._guard_owner(update):
+            return
+        args = context.args or []
+        disc = self.orchestrator.discovery
+        if args and args[0].lower() == "status":
+            rows = disc.list_discovered(limit=15)
+            lines = [
+                f"• `{r['candidate_id']}` `{r['provider_name']}/{r['model_id']}` [test={r['test_status']}, approval={r['approval_status']}]"
+                for r in rows
+            ] or ["(no discovered candidates recorded yet)"]
+            await self._send_safe_text(
+                update.effective_message, "🔎 **Discovered AI Providers:**\n" + "\n".join(lines)
+            )
+            return
+
+        await self._send_safe_text(
+            update.effective_message, "🔎 Running Free AI API Discovery & Testing cycle..."
+        )
+        summary = await disc.run_discovery_cycle()
+        or_info = summary.get("openrouter_free", {}) or {}
+        await self._send_safe_text(
+            update.effective_message,
+            f"✅ Discovery Cycle Complete:\n"
+            f"• OpenRouter free models verified: {len(or_info.get('verified', []))}\n"
+            f"• Web free API findings staged: {summary.get('web_findings_count', 0)}\n"
+            f"• Unavailable configured providers: {', '.join(summary.get('unavailable_providers', [])) or 'none'}",
+        )
+
+    async def handle_autonomy(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        if not await self._guard_owner(update):
+            return
+        args = context.args or []
+        sched = self.orchestrator.scheduler
+        sub = args[0].lower() if args else "status"
+        if sub == "status":
+            jobs = sched.list_jobs()
+            lines = [
+                f"• `{j['job_name']}`: {'🟢 ENABLED' if j['enabled'] else '⚪ DISABLED'} | every {j['interval_seconds']}s | last={j['last_status']} ({j['last_run_at'] or 'never'})"
+                for j in jobs
+            ] or ["(no jobs configured)"]
+            await self._send_safe_text(
+                update.effective_message,
+                f"⏱️ **Autonomous Background Scheduler** (daily budget={self.settings.daily_background_token_budget} tokens):\n"
+                + "\n".join(lines)
+                + "\n\nUse `/autonomy enable <job>`, `/autonomy disable <job>`, or `/autonomy run <job>`.",
+            )
+        elif sub in ("enable", "disable") and len(args) >= 2:
+            enabled = sub == "enable"
+            ok = sched.set_job_enabled(args[1], enabled)
+            await self._send_safe_text(
+                update.effective_message,
+                f"✅ Job `{args[1]}` {'enabled' if enabled else 'disabled'}."
+                if ok
+                else f"Unknown job `{args[1]}`.",
+            )
+        elif sub == "run" and len(args) >= 2:
+            res = await sched.run_job_now(args[1])
+            await self._send_safe_text(update.effective_message, f"⏱️ Job `{args[1]}`: {res}")
+        else:
+            await self._send_safe_text(
+                update.effective_message,
+                "Usage: `/autonomy [status | enable <job> | disable <job> | run <job>]`",
+            )
 
     async def handle_document(
         self, update: Update, context: ContextTypes.DEFAULT_TYPE
@@ -1189,13 +1560,15 @@ class TelegramControlCentre:
                 )
                 return
 
-        # Support direct addressing: @stark ..., @friday ..., @bond ..., @jarvis ...
+        # Support direct addressing: @manager ..., or @<dynamic_agent_id> ...
         target_agent = self.active_agent
         cleaned_text = text
-        match = re.match(r"^@(jarvis|stark|friday|bond)\b[:,\s]*(.+)$", text, re.IGNORECASE | re.DOTALL)
+        match = re.match(r"^@([a-zA-Z0-9_-]+)\b[:,\s]*(.+)$", text, re.IGNORECASE | re.DOTALL)
         if match:
-            target_agent = match.group(1).lower()
-            cleaned_text = match.group(2).strip()
+            candidate = match.group(1).lower()
+            if self.orchestrator.get_agent(candidate) is not None:
+                target_agent = candidate
+                cleaned_text = match.group(2).strip()
 
         await self._run_and_report_task(
             update.effective_message,
@@ -1236,6 +1609,10 @@ class TelegramControlCentre:
         app.add_handler(CommandHandler("switch", self.handle_switch))
         app.add_handler(CommandHandler("task", self.handle_task))
         app.add_handler(CommandHandler("team", self.handle_team))
+        app.add_handler(CommandHandler("meeting", self.handle_meeting))
+        app.add_handler(CommandHandler("bots", self.handle_bots))
+        app.add_handler(CommandHandler("discover", self.handle_discover))
+        app.add_handler(CommandHandler("autonomy", self.handle_autonomy))
         app.add_handler(CommandHandler("mcp", self.handle_mcp))
         app.add_handler(CommandHandler("connectors", self.handle_connectors))
         app.add_handler(CommandHandler("memory", self.handle_memory))
@@ -1272,6 +1649,13 @@ class TelegramControlCentre:
         if app.updater is None:
             raise RuntimeError("Telegram Application updater is unavailable.")
         await app.updater.start_polling(drop_pending_updates=True)
+        try:
+            self.orchestrator.scheduler.start()
+            started_subs = await self.orchestrator.bot_factory.start_all_active()
+            if started_subs:
+                logger.info("Started %d sub-bot(s): %s", len(started_subs), ", ".join(started_subs))
+        except Exception as exc:
+            logger.warning("Background scheduler/sub-bot startup warning: %s", exc)
 
     async def stop_async(self) -> None:
         """Gracefully stop Telegram polling and application."""

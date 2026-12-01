@@ -1,8 +1,8 @@
 ---
 name: competitive_research
 description: Evidence-based research methodology requiring primary source attribution, contradiction checks, and explicit limitation reporting.
-allowed_agents: [friday, bond]
-triggers: [research, competitor, market study, verify, sources, citations]
+allowed_agents: []
+triggers: [research, competitor, market study, verify, sources, citations, intelligence, analyst, researcher]
 ---
 
 # Competitive & Intelligence Research Skill

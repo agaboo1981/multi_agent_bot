@@ -1,4 +1,4 @@
-"""Agent personas package."""
+"""Agents package: Central Manager and Dynamic Specialist Workers."""
 
 from multi_agent_system.agents.base_agent import (
     AgentExecutionResult,
@@ -6,18 +6,14 @@ from multi_agent_system.agents.base_agent import (
     ExecutionContext,
     ToolBinding,
 )
-from multi_agent_system.agents.bond import BondAgent
-from multi_agent_system.agents.friday import FridayAgent
-from multi_agent_system.agents.jarvis import JarvisAgent
-from multi_agent_system.agents.stark import StarkAgent
+from multi_agent_system.agents.dynamic_agent import DynamicAgent
+from multi_agent_system.agents.manager import ManagerAgent
 
 __all__ = [
     "AgentExecutionResult",
     "BaseAgent",
     "ExecutionContext",
     "ToolBinding",
-    "JarvisAgent",
-    "StarkAgent",
-    "FridayAgent",
-    "BondAgent",
+    "DynamicAgent",
+    "ManagerAgent",
 ]

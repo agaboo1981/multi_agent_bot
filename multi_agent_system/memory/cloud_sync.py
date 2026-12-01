@@ -60,6 +60,14 @@ class CloudStateSync:
                             arcname=skill_file.resolve().relative_to(base).as_posix(),
                         )
 
+            if self.settings.memory_dir.exists():
+                for md_file in self.settings.memory_dir.rglob("*.md"):
+                    if md_file.is_file():
+                        tar.add(
+                            md_file,
+                            arcname=md_file.resolve().relative_to(base).as_posix(),
+                        )
+
         fernet = self.secrets._get_vault_fernet(self.settings.db_dir)
         return fernet.encrypt(buf.getvalue())
 

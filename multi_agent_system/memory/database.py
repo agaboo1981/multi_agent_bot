@@ -257,6 +257,137 @@ class DatabaseManager:
                 updated_at TEXT NOT NULL
             );
             """,
+            """
+            CREATE TABLE IF NOT EXISTS dynamic_agents (
+                agent_id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                role TEXT NOT NULL,
+                department TEXT NOT NULL,
+                responsibility TEXT NOT NULL,
+                system_instructions TEXT NOT NULL,
+                objective TEXT NOT NULL DEFAULT '',
+                assigned_skills_json TEXT NOT NULL DEFAULT '[]',
+                allowed_tools_json TEXT NOT NULL DEFAULT '[]',
+                memory_scopes_json TEXT NOT NULL DEFAULT '[]',
+                reports_to TEXT NOT NULL DEFAULT 'manager',
+                permissions_json TEXT NOT NULL DEFAULT '{}',
+                project_slug TEXT NOT NULL DEFAULT 'general',
+                status TEXT NOT NULL DEFAULT 'active',
+                provider TEXT NOT NULL DEFAULT 'auto',
+                model TEXT NOT NULL DEFAULT 'auto',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            """,
+            """
+            CREATE INDEX IF NOT EXISTS idx_dynamic_agents_project
+                ON dynamic_agents(project_slug, status);
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS agent_messages (
+                message_id TEXT PRIMARY KEY,
+                task_id TEXT,
+                project_slug TEXT NOT NULL DEFAULT 'general',
+                from_agent TEXT NOT NULL,
+                to_agent TEXT NOT NULL,
+                message_type TEXT NOT NULL,
+                subject TEXT NOT NULL DEFAULT '',
+                content TEXT NOT NULL,
+                depth INTEGER NOT NULL DEFAULT 0,
+                reply_to_id TEXT,
+                created_at TEXT NOT NULL
+            );
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS meeting_sessions (
+                meeting_id TEXT PRIMARY KEY,
+                project_slug TEXT NOT NULL DEFAULT 'general',
+                topic TEXT NOT NULL,
+                convened_by TEXT NOT NULL,
+                participants_json TEXT NOT NULL,
+                rounds_json TEXT NOT NULL DEFAULT '[]',
+                consensus TEXT NOT NULL DEFAULT '',
+                minority_opinions_json TEXT NOT NULL DEFAULT '[]',
+                action_items_json TEXT NOT NULL DEFAULT '[]',
+                status TEXT NOT NULL DEFAULT 'completed',
+                token_usage INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            );
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS provider_registry (
+                registry_id TEXT PRIMARY KEY,
+                provider TEXT NOT NULL,
+                model_id TEXT NOT NULL,
+                base_url TEXT,
+                auth_type TEXT NOT NULL DEFAULT 'api_key',
+                is_free INTEGER NOT NULL DEFAULT 0,
+                supports_tools INTEGER NOT NULL DEFAULT 1,
+                context_window INTEGER NOT NULL DEFAULT 8192,
+                max_output_tokens INTEGER NOT NULL DEFAULT 2048,
+                cost_tier INTEGER NOT NULL DEFAULT 2,
+                avg_latency_ms REAL NOT NULL DEFAULT 0.0,
+                reliability_score REAL NOT NULL DEFAULT 1.0,
+                capabilities_json TEXT NOT NULL DEFAULT '[]',
+                restrictions TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'active',
+                cooldown_until REAL NOT NULL DEFAULT 0.0,
+                last_verified_at TEXT
+            );
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS discovered_providers (
+                candidate_id TEXT PRIMARY KEY,
+                provider_name TEXT NOT NULL,
+                model_id TEXT NOT NULL,
+                endpoint_url TEXT NOT NULL,
+                docs_url TEXT NOT NULL DEFAULT '',
+                is_free INTEGER NOT NULL DEFAULT 1,
+                context_window INTEGER NOT NULL DEFAULT 0,
+                rate_limits TEXT NOT NULL DEFAULT '',
+                restrictions TEXT NOT NULL DEFAULT '',
+                test_status TEXT NOT NULL DEFAULT 'pending',
+                test_report_json TEXT NOT NULL DEFAULT '{}',
+                approval_status TEXT NOT NULL DEFAULT 'pending',
+                discovered_at TEXT NOT NULL,
+                tested_at TEXT
+            );
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS sub_bots (
+                bot_id TEXT PRIMARY KEY,
+                username TEXT NOT NULL,
+                role_or_department TEXT NOT NULL,
+                assigned_agent_id TEXT NOT NULL DEFAULT 'manager',
+                secret_vault_key TEXT NOT NULL,
+                forwarding_enabled INTEGER NOT NULL DEFAULT 0,
+                status TEXT NOT NULL DEFAULT 'active',
+                created_at TEXT NOT NULL
+            );
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS scheduled_jobs (
+                job_name TEXT PRIMARY KEY,
+                interval_seconds INTEGER NOT NULL,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                config_json TEXT NOT NULL DEFAULT '{}',
+                last_run_at TEXT,
+                last_result TEXT NOT NULL DEFAULT ''
+            );
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS markdown_memory_index (
+                rel_path TEXT PRIMARY KEY,
+                category TEXT NOT NULL,
+                project_slug TEXT NOT NULL DEFAULT '',
+                title TEXT NOT NULL,
+                summary TEXT NOT NULL,
+                content TEXT NOT NULL,
+                tags TEXT NOT NULL DEFAULT '',
+                char_count INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL
+            );
+            """,
         ]
         with self.transaction() as conn:
             for stmt in ddl_statements:
