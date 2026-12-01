@@ -57,7 +57,7 @@ class TelegramBotFactory:
         """Return clear BotFather steps since Telegram requires human token creation."""
         clean = re.sub(r"[^a-zA-Z0-9_]+", "_", role_or_department.lower()).strip("_") or "specialist"
         return (
-            f"🤖 **Provision New Sub-Bot (`{role_or_department}`)**\n"
+            f"**Provision New Sub-Bot (`{role_or_department}`)**\n"
             "Telegram requires `@BotFather` to issue bot tokens:\n"
             "1. Open `@BotFather` in Telegram and send `/newbot`.\n"
             f"2. Name it (e.g. `Org {role_or_department.title()}`) and pick a username ending in `bot` (e.g. `gigan_{clean}_bot`).\n"
@@ -182,7 +182,7 @@ class TelegramBotFactory:
             if owner is not None and uid == owner:
                 return True
             if update.effective_message:
-                await update.effective_message.reply_text("⛔ Access Denied.")
+                await update.effective_message.reply_text("Access Denied.")
             return False
 
         async def _sub_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -190,7 +190,7 @@ class TelegramBotFactory:
                 return
             await update.effective_message.reply_text(
                 markdown_to_telegram_html(
-                    f"🤖 **Sub-Bot Online (`{role_label}`)**\n"
+                    f"**Sub-Bot Online (`{role_label}`)**\n"
                     f"Connected to Central Manager & Organisational Memory.\n"
                     f"Routed Agent: `{assigned_agent}`"
                 ),

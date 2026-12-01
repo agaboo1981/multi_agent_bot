@@ -111,7 +111,7 @@ class BackgroundScheduler:
             summary = f"Checked project health; {len(paused)} paused/waiting task(s)."
             if paused and self._notify:
                 await self._notify(
-                    f"⏰ **Proactive Project Check:** {len(paused)} paused task(s) awaiting attention (`/status`)."
+                    f"**Proactive Project Check:** {len(paused)} paused task(s) awaiting attention (`/status`)."
                 )
         else:
             return f"Unknown job '{job_name}'."

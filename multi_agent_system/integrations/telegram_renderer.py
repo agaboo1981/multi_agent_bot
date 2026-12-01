@@ -194,9 +194,9 @@ def format_expandable_thoughts(
 
     if not collapsed:
         if active_status:
-            status_line = f"💭 <b>Thinking</b>{f' ({elapsed_seconds:.1f}s)' if elapsed_seconds is not None and elapsed_seconds > 0 else ''} — <i>{html.escape(active_status)}</i>"
+            status_line = f"<b>Thinking</b>{f' ({elapsed_seconds:.1f}s)' if elapsed_seconds is not None and elapsed_seconds > 0 else ''} — <i>{html.escape(active_status)}</i>"
         else:
-            status_line = f"💭 <b>Thinking...</b>{f' ({elapsed_seconds:.1f}s)' if elapsed_seconds is not None and elapsed_seconds > 0 else ''}"
+            status_line = f"<b>Thinking...</b>{f' ({elapsed_seconds:.1f}s)' if elapsed_seconds is not None and elapsed_seconds > 0 else ''}"
         if not clean_steps:
             return status_line
         body = "\n".join(f"• {s}" for s in clean_steps[-12:])
@@ -207,7 +207,7 @@ def format_expandable_thoughts(
         return ""
     body = "\n".join(f"• {s}" for s in clean_steps[-15:])
     return (
-        f"<blockquote expandable>💭 <b>Thought process ({len(clean_steps)} steps{elapsed_tag})</b>\n"
+        f"<blockquote expandable><b>Thought process ({len(clean_steps)} steps{elapsed_tag})</b>\n"
         f"{body}</blockquote>"
     )
 
@@ -233,7 +233,7 @@ def format_expandable_sources(sources: list[str]) -> str:
         else:
             rendered_items.append(f"{idx}. {html.escape(src)}")
     body = "\n".join(rendered_items)
-    return f"<blockquote expandable>🔗 <b>Sources ({len(unique)})</b>\n{body}</blockquote>"
+    return f"<blockquote expandable><b>Sources ({len(unique)})</b>\n{body}</blockquote>"
 
 
 def strip_markdown_fallback(text: str) -> str:

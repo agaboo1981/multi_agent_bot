@@ -93,7 +93,7 @@ class TelegramControlCentre:
             )
         except Exception:
             pass
-        msg = "⛔ Access Denied. This Personal Multi-Agent AI OS is locked to its configured owner."
+        msg = "Access Denied. This Personal Multi-Agent AI OS is locked to its configured owner."
         if update.effective_message:
             await update.effective_message.reply_text(msg)
         elif update.callback_query:
@@ -195,7 +195,7 @@ class TelegramControlCentre:
             return
         safe_desc = self.secrets.redact(req.description)
         text = (
-            f"🛡️ **OWNER APPROVAL REQUIRED**\n"
+            f"**OWNER APPROVAL REQUIRED**\n"
             f"Approval ID: `{req.approval_id}`\n"
             f"Task ID: `{req.task_id}`\n"
             f"Agent: **{req.agent_name.upper()}**\n"
@@ -207,10 +207,10 @@ class TelegramControlCentre:
             [
                 [
                     InlineKeyboardButton(
-                        "✅ Approve", callback_data=f"approve:{req.approval_id}"
+                        "Approve", callback_data=f"approve:{req.approval_id}"
                     ),
                     InlineKeyboardButton(
-                        "❌ Reject", callback_data=f"reject:{req.approval_id}"
+                        "Reject", callback_data=f"reject:{req.approval_id}"
                     ),
                 ]
             ]
@@ -249,10 +249,10 @@ class TelegramControlCentre:
         return InlineKeyboardMarkup(
             [
                 [
-                    InlineKeyboardButton("🔄 Retry", callback_data=f"act:retry:{task_id}"),
-                    InlineKeyboardButton("✂️ Shorter", callback_data=f"act:shorter:{task_id}"),
-                    InlineKeyboardButton("🔍 Deeper", callback_data=f"act:deeper:{task_id}"),
-                    InlineKeyboardButton("👥 Team", callback_data=f"act:team:{task_id}"),
+                    InlineKeyboardButton("Retry", callback_data=f"act:retry:{task_id}"),
+                    InlineKeyboardButton("Shorter", callback_data=f"act:shorter:{task_id}"),
+                    InlineKeyboardButton("Deeper", callback_data=f"act:deeper:{task_id}"),
+                    InlineKeyboardButton("Team", callback_data=f"act:team:{task_id}"),
                 ]
             ]
         )
@@ -263,32 +263,32 @@ class TelegramControlCentre:
             [
                 [
                     InlineKeyboardButton(
-                        f"{'• ' if self.response_mode == 'concise' else ''}⚡ Fast",
+                        f"{'• ' if self.response_mode == 'concise' else ''}Fast",
                         callback_data="ui:mode:concise",
                     ),
                     InlineKeyboardButton(
-                        f"{'• ' if self.response_mode == 'balanced' else ''}⚖️ Balanced",
+                        f"{'• ' if self.response_mode == 'balanced' else ''}Balanced",
                         callback_data="ui:mode:balanced",
                     ),
                     InlineKeyboardButton(
-                        f"{'• ' if self.response_mode == 'deep' else ''}🧠 Deep",
+                        f"{'• ' if self.response_mode == 'deep' else ''}Deep",
                         callback_data="ui:mode:deep",
                     ),
                 ],
                 [
-                    InlineKeyboardButton("👥 Agents", callback_data="ui:agents"),
-                    InlineKeyboardButton("📊 Status", callback_data="ui:status"),
-                    InlineKeyboardButton("🧠 Models", callback_data="ui:models"),
+                    InlineKeyboardButton("Agents", callback_data="ui:agents"),
+                    InlineKeyboardButton("Status", callback_data="ui:status"),
+                    InlineKeyboardButton("Models", callback_data="ui:models"),
                 ],
                 [
-                    InlineKeyboardButton("🧠 Memory", callback_data="ui:memory"),
-                    InlineKeyboardButton("🛡️ Audit", callback_data="ui:audit"),
-                    InlineKeyboardButton("🎬 Content", callback_data="ui:content"),
+                    InlineKeyboardButton("Memory", callback_data="ui:memory"),
+                    InlineKeyboardButton("Audit", callback_data="ui:audit"),
+                    InlineKeyboardButton("Content", callback_data="ui:content"),
                 ],
                 [
-                    InlineKeyboardButton("🔎 Discover AI", callback_data="ui:discover"),
-                    InlineKeyboardButton("💰 Budget", callback_data="ui:budget"),
-                    InlineKeyboardButton("🔄 Refresh", callback_data="ui:home"),
+                    InlineKeyboardButton("Discover AI", callback_data="ui:discover"),
+                    InlineKeyboardButton("Budget", callback_data="ui:budget"),
+                    InlineKeyboardButton("Refresh", callback_data="ui:home"),
                 ],
             ]
         )
@@ -296,21 +296,21 @@ class TelegramControlCentre:
     def _build_dashboard_text(self) -> str:
         prov_status = self.orchestrator.gateway.get_provider_status()
         prov_badges = " | ".join(
-            f"{'🟢' if ok else '⚪'} {name}" for name, (ok, _) in prov_status.items()
+            f"{'[ON]' if ok else '[OFF]'} {name}" for name, (ok, _) in prov_status.items()
         )
         box_st = self.orchestrator.box.status_dict()
         dyn_count = len(self.orchestrator.registry.list_agents(status="active"))
         pending_count = len(self.orchestrator.permissions.list_pending_approvals())
         return (
-            "🤖 **Autonomous Multi-Agent AI Operating System**\n"
+            "**Autonomous Multi-Agent AI Operating System**\n"
             "──────────\n"
-            f"🎯 **Active Target:** `{self.active_agent}`  |  👥 **Specialists:** `{dyn_count}`\n"
-            f"💰 **Task Budget:** `{self.settings.default_task_token_budget:,}` tokens  |  "
-            f"⏳ **Approvals:** `{pending_count}`\n"
-            f"🔌 **AI Providers:** {prov_badges}\n"
-            f"🖥️ **Simular Box:** {'🟢 Connected' if box_st['connected'] else '⚪ ' + box_st['status']}\n"
+            f"**Active Target:** `{self.active_agent}`  |  **Specialists:** `{dyn_count}`\n"
+            f"**Task Budget:** `{self.settings.default_task_token_budget:,}` tokens  |  "
+            f"**Approvals:** `{pending_count}`\n"
+            f"**AI Providers:** {prov_badges}\n"
+            f"**Simular Box:** {'Connected' if box_st['connected'] else box_st['status']}\n"
             "──────────\n"
-            "💬 Message directly, run `/team <objective>` to assemble a team, "
+            "Message directly, run `/team <objective>` to assemble a team, "
             "or tap a button below."
         )
 
@@ -331,7 +331,7 @@ class TelegramControlCentre:
         if not await self._guard_owner(update):
             return
         text = (
-            "📖 **Control Centre Commands**\n"
+            "**Control Centre Commands**\n"
             "/start — Interactive dashboard & health\n"
             "/help — Command reference\n"
             "/agents — Manage Central Manager & specialists\n"
@@ -369,18 +369,18 @@ class TelegramControlCentre:
             return
         mgr = self.orchestrator.manager
         mgr_cfg = self.orchestrator.gateway.get_agent_config("manager")
-        marker = " 🟢 ACTIVE" if self.active_agent == "manager" else ""
+        marker = " [ACTIVE]" if self.active_agent == "manager" else ""
         lines = [
-            "🏛️ **Central Coordinator:**",
+            "**Central Coordinator:**",
             f"• `manager`{marker} — {mgr.role}\n"
             f"  Model: `{mgr_cfg.provider}/{mgr_cfg.model}` · Tools: {len(mgr.permitted_tool_names)}",
         ]
         dyn = self.orchestrator.registry.list_agents()
-        lines.append(f"\n👥 **Dynamic Specialists ({len(dyn)}):**")
+        lines.append(f"\n**Dynamic Specialists ({len(dyn)}):**")
         switch_buttons: list[list[InlineKeyboardButton]] = [
             [
                 InlineKeyboardButton(
-                    f"{'✅ ' if self.active_agent == 'manager' else ''}Switch → manager",
+                    f"{'* ' if self.active_agent == 'manager' else ''}Switch → manager",
                     callback_data="ui:switch:manager",
                 )
             ]
@@ -390,21 +390,21 @@ class TelegramControlCentre:
         else:
             row_btns: list[InlineKeyboardButton] = []
             for idx, spec in enumerate(dyn[:20]):
-                m = " 🟢 ACTIVE" if spec.agent_id == self.active_agent else ""
+                m = " [ACTIVE]" if spec.agent_id == self.active_agent else ""
                 proj = f" | proj={spec.project_slug}" if spec.project_slug else ""
                 lines.append(
                     f"• `{spec.agent_id}`{m} [{spec.status}] — {spec.role} ({spec.department}{proj})\n"
                     f"  Skills: {', '.join(spec.assigned_skills) or '(none)'} | Tools: {', '.join(spec.allowed_tools)}"
                 )
                 if idx < 6 and spec.status == "active":
-                    label = f"{'✅ ' if spec.agent_id == self.active_agent else ''}{spec.agent_id[:18]}"
+                    label = f"{'* ' if spec.agent_id == self.active_agent else ''}{spec.agent_id[:18]}"
                     row_btns.append(InlineKeyboardButton(label, callback_data=f"ui:switch:{spec.agent_id}"))
                     if len(row_btns) == 2:
                         switch_buttons.append(row_btns)
                         row_btns = []
             if row_btns:
                 switch_buttons.append(row_btns)
-        switch_buttons.append([InlineKeyboardButton("🏠 Home", callback_data="ui:home")])
+        switch_buttons.append([InlineKeyboardButton("Home", callback_data="ui:home")])
         await self._send_safe_text(
             update.effective_message,
             "\n".join(lines),
@@ -431,20 +431,20 @@ class TelegramControlCentre:
             for a in pending_aprs
         ] or ["(none)"]
         mcp_lines = [
-            f"- {m['name']}: {'✅' if m['connected'] else '⚠️'} {m['status']}"
+            f"- {m['name']}: {'OK' if m['connected'] else 'WARN'} {m['status']}"
             for m in mcp_statuses
         ]
 
         poly_st = self.orchestrator.polyglot.get_runtime_status()
         poly_line = (
-            f"Python={'✅'} | "
-            f"Rust Guard={'✅' if poly_st['rust_guard']['available'] else '⚪ fallback'} | "
-            f"Node Worker={'✅' if poly_st['node_worker']['available'] else '⚪ fallback'} | "
-            f"SQLite FTS5={'✅' if poly_st['sqlite_fts5'] else '⚪ fallback'}"
+            f"Python=OK | "
+            f"Rust Guard={'OK' if poly_st['rust_guard']['available'] else 'fallback'} | "
+            f"Node Worker={'OK' if poly_st['node_worker']['available'] else 'fallback'} | "
+            f"SQLite FTS5={'OK' if poly_st['sqlite_fts5'] else 'fallback'}"
         )
 
         text = (
-            "📊 System Status\n"
+            "System Status\n"
             f"Active Agent: {self.active_agent.upper()}\n"
             f"Polyglot Runtimes: {poly_line}\n"
             f"DB Path: {self.settings.db_path}\n"
@@ -479,17 +479,17 @@ class TelegramControlCentre:
                 )
                 await self._send_safe_text(
                     update.effective_message,
-                    f"✅ Updated `{agent_name}` to provider={cfg.provider}, model={cfg.model}.",
+                    f"Updated `{agent_name}` to provider={cfg.provider}, model={cfg.model}.",
                 )
             except Exception as exc:
-                await self._send_safe_text(update.effective_message, f"❌ Failed: {exc}")
+                await self._send_safe_text(update.effective_message, f"Failed: {exc}")
             return
 
         # Show current configuration, CLI capabilities, router profiles, and discovered models
         from multi_agent_system.providers.cli_oauth_adapter import inspect_official_cli_capabilities
 
         lines = [
-            f"🧠 Model Configuration (auto_routing={'ON' if self.settings.auto_routing_enabled else 'OFF'}; change via `/models <agent> <provider> <model>`):"
+            f"Model Configuration (auto_routing={'ON' if self.settings.auto_routing_enabled else 'OFF'}; change via `/models <agent> <provider> <model>`):"
         ]
         mgr_cfg = self.orchestrator.gateway.get_agent_config("manager")
         lines.append(f"- MANAGER: {mgr_cfg.provider} / {mgr_cfg.model}")
@@ -500,7 +500,7 @@ class TelegramControlCentre:
         caps = inspect_official_cli_capabilities()
         lines.append(
             "\nOfficial CLI Adapters: "
-            + ", ".join(f"{k}={'✅' if v['available'] else '❌'}" for k, v in caps.items())
+            + ", ".join(f"{k}={'OK' if v['available'] else 'OFF'}" for k, v in caps.items())
         )
 
         routed = self.orchestrator.gateway.router.list_models()[:12]
@@ -541,7 +541,7 @@ class TelegramControlCentre:
         self.active_agent = target
         await self._send_safe_text(
             update.effective_message,
-            f"✅ Switched active chat target to `{target}` ({target_agent.role}).",
+            f"Switched active chat target to `{target}` ({target_agent.role}).",
         )
 
     async def _send_task_result(
@@ -567,7 +567,7 @@ class TelegramControlCentre:
         )
         tok_str = format_token_count(result.token_usage.total_tokens)
         dur_str = f" · {elapsed:.1f}s" if elapsed is not None and elapsed > 0.1 else ""
-        badge = "✅" if result.success else "⚠️"
+        badge = "OK" if result.success else "ERR"
         footer = f"──────────\n_{badge} {result.agent_name} · {tok_str} tok{dur_str} · #{task.task_id}_"
         lines.append(footer)
         body_md = "\n\n".join(lines)
@@ -593,7 +593,7 @@ class TelegramControlCentre:
                     is_img = p.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}
                     with p.open("rb") as f:
                         if is_img and hasattr(reply_target, "reply_photo"):
-                            await reply_target.reply_photo(photo=f, caption=f"🖼️ `{p.name}`")
+                            await reply_target.reply_photo(photo=f, caption=f"`{p.name}`")
                         else:
                             await reply_target.reply_document(document=f, filename=p.name)
                 except Exception as exc:
@@ -784,13 +784,13 @@ class TelegramControlCentre:
             if c_sub == "snapshot":
                 await self._send_safe_text(
                     update.effective_message,
-                    "🧠 **Cortex Memory Frozen Snapshot:**\n" + cortex.get_frozen_snapshot(),
+                    "**Cortex Memory Frozen Snapshot:**\n" + cortex.get_frozen_snapshot(),
                 )
             elif c_sub == "consolidate":
                 stats = cortex.maintain_and_consolidate()
                 await self._send_safe_text(
                     update.effective_message,
-                    f"🧹 **Cortex Memory Maintenance Complete:** `{stats}`",
+                    f"**Cortex Memory Maintenance Complete:** `{stats}`",
                 )
             elif c_sub == "read":
                 q = " ".join(args[2:]).strip()
@@ -805,7 +805,7 @@ class TelegramControlCentre:
                 )
                 await self._send_safe_text(
                     update.effective_message,
-                    "🔍 **Cortex Selective Retrieval:**\n" + body,
+                    "**Cortex Selective Retrieval:**\n" + body,
                 )
             else:
                 await self._send_safe_text(
@@ -841,14 +841,14 @@ class TelegramControlCentre:
             ok = mem.update_memory(cat, rec_id, new_text)
             await self._send_safe_text(
                 update.effective_message,
-                "✅ Memory updated." if ok else "Record not found.",
+                "Memory updated." if ok else "Record not found.",
             )
         elif sub == "delete" and len(args) >= 3:
             cat, rec_id = args[1], args[2]
             ok = mem.delete_memory(cat, rec_id)
             await self._send_safe_text(
                 update.effective_message,
-                "✅ Memory deleted." if ok else "Record not found.",
+                "Memory deleted." if ok else "Record not found.",
             )
         else:
             await self._send_safe_text(update.effective_message, "Invalid /memory syntax.")
@@ -882,7 +882,7 @@ class TelegramControlCentre:
         up_lines = [f"- {f['name']} ({f['size_bytes']} B)" for f in listing["uploads"]] or ["(none)"]
         gen_lines = [f"- {f['name']} ({f['size_bytes']} B)" for f in listing["generated"]] or ["(none)"]
         text = (
-            "📁 Persistent Drive Files\n\nUploads:\n"
+            "Persistent Drive Files\n\nUploads:\n"
             + "\n".join(up_lines)
             + "\n\nGenerated Reports:\n"
             + "\n".join(gen_lines)
@@ -904,7 +904,7 @@ class TelegramControlCentre:
                 for s in skills
             ] or ["(no skills installed)"]
             await self._send_safe_text(
-                update.effective_message, "🧩 Installed Skills:\n" + "\n".join(lines)
+                update.effective_message, "Installed Skills:\n" + "\n".join(lines)
             )
         elif args[0].lower() == "info" and len(args) >= 2:
             try:
@@ -920,7 +920,7 @@ class TelegramControlCentre:
             md = " ".join(args[2:])
             meta = sm.install_skill(name, md)
             await self._send_safe_text(
-                update.effective_message, f"✅ Installed skill '{meta.name}' at {meta.path.name}."
+                update.effective_message, f"Installed skill '{meta.name}' at {meta.path.name}."
             )
         else:
             await self._send_safe_text(
@@ -975,7 +975,7 @@ class TelegramControlCentre:
                         "UPDATE discovered_providers SET approval_status='approved' WHERE candidate_id=?",
                         (cand_id,),
                     )
-                return f"\n🚀 Registered `{prov}/{model_id}` into active ModelGateway & ModelRouter."
+                return f"\nRegistered `{prov}/{model_id}` into active ModelGateway & ModelRouter."
             elif not approved and cand_id:
                 self.orchestrator.db.execute(
                     "UPDATE discovered_providers SET approval_status='rejected' WHERE candidate_id=?",
@@ -991,7 +991,7 @@ class TelegramControlCentre:
                     self.orchestrator.tool_registry,
                     self.orchestrator.manager.permitted_tool_names,
                 )
-                return f"\n🛠️ {msg}" if ok else f"\n⚠️ Activation failed: {msg}"
+                return f"\n{msg}" if ok else f"\nActivation failed: {msg}"
             elif not approved and tool_id:
                 self.orchestrator.self_improvement.reject_tool(tool_id)
                 return f"\nMarked proposed tool `{tool_id}` as rejected."
@@ -1000,7 +1000,7 @@ class TelegramControlCentre:
             draft_id = str(req.payload.get("draft_id", "")).strip()
             if approved and draft_id:
                 ok, msg = await self.orchestrator.content.publish_approved_draft(draft_id)
-                return f"\n📣 {msg}" if ok else f"\n⚠️ Publish failed: {msg}"
+                return f"\n{msg}" if ok else f"\nPublish failed: {msg}"
             elif not approved and draft_id:
                 self.orchestrator.content.reject_draft(draft_id)
                 return f"\nMarked content draft `{draft_id}` as rejected."
@@ -1033,7 +1033,7 @@ class TelegramControlCentre:
         note = await self._apply_approval_side_effects(req, approved=True)
         await self._send_safe_text(
             update.effective_message,
-            f"✅ Approved `{req.approval_id}` for task `{req.task_id}`.{note}",
+            f"Approved `{req.approval_id}` for task `{req.task_id}`.{note}",
         )
 
     async def handle_reject(
@@ -1054,7 +1054,7 @@ class TelegramControlCentre:
         note = await self._apply_approval_side_effects(req, approved=False)
         await self._send_safe_text(
             update.effective_message,
-            f"❌ Rejected `{req.approval_id}` for task `{req.task_id}`.{note}",
+            f"Rejected `{req.approval_id}` for task `{req.task_id}`.{note}",
         )
 
     async def handle_cancel(
@@ -1089,7 +1089,7 @@ class TelegramControlCentre:
                 flow = await self.orchestrator.box.start_manual_oauth_flow()
                 await self._send_safe_text(
                     update.effective_message,
-                    "🔐 Simular Box OAuth Sign-In\n"
+                    "Simular Box OAuth Sign-In\n"
                     f"1. Open this URL in your browser and click Allow:\n{flow.authorization_url}\n\n"
                     "2. Your browser will redirect to localhost. Copy the full URL (or `?code=...` value) "
                     "and send:\n`/box_auth <pasted_callback_url_or_code>`",
@@ -1105,10 +1105,10 @@ class TelegramControlCentre:
             await self._auto_cloud_backup()
             await self._send_safe_text(
                 update.effective_message,
-                f"{'✅' if ok else '⚠️'} Box connection: {msg}",
+                f"{'OK' if ok else 'WARN'} Box connection: {msg}",
             )
         except Exception as exc:
-            await self._send_safe_text(update.effective_message, f"❌ Box OAuth failed: {exc}")
+            await self._send_safe_text(update.effective_message, f"Box OAuth failed: {exc}")
 
     async def _post_update_refresh(self) -> tuple[list[str], tuple[bool, str] | None]:
         """Deep hot-reload: reload modules, rebind classes, rebuild tools/agents, and resync handlers."""
@@ -1217,18 +1217,18 @@ class TelegramControlCentre:
         if not ok:
             await self._send_safe_text(
                 update.effective_message,
-                f"⚠️ {msg}\n\nTip: You can also send `pmas_update.tar.gz` directly in this chat to update live!",
+                f"{msg}\n\nTip: You can also send `pmas_update.tar.gz` directly in this chat to update live!",
             )
             return
         reloaded, box_status = await self._post_update_refresh()
         box_line = (
-            f"\nBox: {'✅' if box_status[0] else '⚠️'} {box_status[1]}"
+            f"\nBox: {'OK:' if box_status[0] else 'WARN:'} {box_status[1]}"
             if box_status
             else ""
         )
         await self._send_safe_text(
             update.effective_message,
-            f"✅ Updated Drive codebase: {msg}\nReloaded {len(reloaded)} modules and refreshed skills.{box_line}",
+            f"Updated Drive codebase: {msg}\nReloaded {len(reloaded)} modules and refreshed skills.{box_line}",
         )
 
     async def _auto_cloud_backup(self) -> None:
@@ -1264,13 +1264,13 @@ class TelegramControlCentre:
         if sub == "list":
             statuses = mgr.list_server_statuses()
             srv_lines = [
-                f"• **{s['name']}** (`{s['transport']}`) — {'✅ Connected' if s['connected'] else '⚠️ ' + s['status']} ({s['tool_count']} tools)"
+                f"• **{s['name']}** (`{s['transport']}`) — {'Connected' if s['connected'] else '' + s['status']} ({s['tool_count']} tools)"
                 for s in statuses
             ] or ["(none)"]
             cat_ids = ", ".join(f"`{k}`" for k in sorted(cat.builtin))
             await self._send_safe_text(
                 update.effective_message,
-                "🔌 **Registered MCP Servers**\n"
+                "**Registered MCP Servers**\n"
                 + "\n".join(srv_lines)
                 + f"\n\n**1-Click Built-in Catalog:** {cat_ids}\n"
                 + "Use `/mcp search <query>`, `/mcp add <catalog_id_or_url>`, `/mcp auth <KEY> <VALUE>`, or paste `{\"mcpServers\": ...}` JSON.",
@@ -1280,7 +1280,7 @@ class TelegramControlCentre:
         if sub == "search" and len(args) >= 2:
             query = " ".join(args[1:]).strip()
             res = await cat.search_global_registries(query, limit=6)
-            lines = [f"🔎 **Global MCP Search:** `{query}`"]
+            lines = [f"**Global MCP Search:** `{query}`"]
             if res["builtin_matches"]:
                 lines.append("\n**Built-in 1-Click Catalog:**")
                 for b in res["builtin_matches"]:
@@ -1304,7 +1304,7 @@ class TelegramControlCentre:
                     results = []
                     for cfg in cfgs:
                         ok, msg = await mgr.connect_server(cfg.name)
-                        results.append(f"• `{cfg.name}` ({cfg.transport}): {'✅' if ok else '⚠️'} {msg}")
+                        results.append(f"• `{cfg.name}` ({cfg.transport}): {'OK' if ok else 'WARN'} {msg}")
                     await self._send_safe_text(
                         update.effective_message, "Imported MCP config:\n" + "\n".join(results)
                     )
@@ -1315,7 +1315,7 @@ class TelegramControlCentre:
                     ok, msg = await mgr.connect_server(cfg.name)
                     await self._send_safe_text(
                         update.effective_message,
-                        f"Registered `{cfg.name}` (`{cfg.transport}`): {'✅' if ok else '⚠️'} {msg}",
+                        f"Registered `{cfg.name}` (`{cfg.transport}`): {'OK' if ok else 'WARN'} {msg}",
                     )
                 else:
                     cfg = cat.install_from_catalog(args[1])
@@ -1328,10 +1328,10 @@ class TelegramControlCentre:
                     )
                     await self._send_safe_text(
                         update.effective_message,
-                        f"Installed `{cfg.name}` (`{cfg.transport}`): {'✅' if ok else '⚠️'} {msg}{hint}",
+                        f"Installed `{cfg.name}` (`{cfg.transport}`): {'OK' if ok else 'WARN'} {msg}{hint}",
                     )
             except Exception as exc:
-                await self._send_safe_text(update.effective_message, f"❌ Failed adding MCP: {exc}")
+                await self._send_safe_text(update.effective_message, f"Failed adding MCP: {exc}")
             return
 
         if sub == "connect" and len(args) >= 2:
@@ -1340,7 +1340,7 @@ class TelegramControlCentre:
                 self.orchestrator.box.connect() if name == "box" else mgr.connect_server(name)
             )
             await self._send_safe_text(
-                update.effective_message, f"{'✅' if ok else '⚠️'} `{name}`: {msg}"
+                update.effective_message, f"{'OK' if ok else 'WARN'} `{name}`: {msg}"
             )
             return
 
@@ -1350,7 +1350,7 @@ class TelegramControlCentre:
             ok = mgr.remove_server(name)
             await self._send_safe_text(
                 update.effective_message,
-                f"✅ Removed `{name}`." if ok else f"Server `{name}` not found.",
+                f"Removed `{name}`." if ok else f"Server `{name}` not found.",
             )
             return
 
@@ -1359,7 +1359,7 @@ class TelegramControlCentre:
             hits = mgr.search_tools(q, limit=20)
             lines = [f"• `{t.server_name}.{t.name}` — {t.description[:100]}" for t in hits] or ["(no connected tools matched)"]
             await self._send_safe_text(
-                update.effective_message, "🛠️ **MCP Tools**\n" + "\n".join(lines)
+                update.effective_message, "**MCP Tools**\n" + "\n".join(lines)
             )
             return
 
@@ -1371,7 +1371,7 @@ class TelegramControlCentre:
             await self._auto_cloud_backup()
             await self._send_safe_text(
                 update.effective_message,
-                f"🔐 Saved `{key}` in encrypted SQLite vault (your message was auto-deleted).",
+                f"Saved `{key}` in encrypted SQLite vault (your message was auto-deleted).",
             )
             return
 
@@ -1393,12 +1393,12 @@ class TelegramControlCentre:
         if sub == "list":
             items = cm.list_connectors()
             lines = [
-                f"• **{c['name']}** (`{c['kind']}`) — {'✅ Ready' if c['configured'] else '⚠️ Needs `' + str(c['auth_secret_key']) + '`'}\n  Actions: {', '.join(c['actions']) or 'generic REST'}"
+                f"• **{c['name']}** (`{c['kind']}`) — {'Ready' if c['configured'] else 'Needs `' + str(c['auth_secret_key']) + '`'}\n  Actions: {', '.join(c['actions']) or 'generic REST'}"
                 for c in items
             ]
             await self._send_safe_text(
                 update.effective_message,
-                "🔗 **API & Webhook Connectors**\n"
+                "**API & Webhook Connectors**\n"
                 + "\n".join(lines)
                 + "\n\nUse `/connectors auth <KEY> <VALUE>`, `/connectors add <name> <base_url> [AUTH_KEY]`, or `/connectors call <name> <action> [json]`.",
             )
@@ -1412,7 +1412,7 @@ class TelegramControlCentre:
             await self._auto_cloud_backup()
             await self._send_safe_text(
                 update.effective_message,
-                f"🔐 Saved `{key}` in encrypted SQLite vault (your message was auto-deleted).",
+                f"Saved `{key}` in encrypted SQLite vault (your message was auto-deleted).",
             )
             return
 
@@ -1432,7 +1432,7 @@ class TelegramControlCentre:
             )
             await self._send_safe_text(
                 update.effective_message,
-                f"✅ Registered connector `{cfg.name}` -> `{cfg.base_url}`",
+                f"Registered connector `{cfg.name}` -> `{cfg.base_url}`",
             )
             return
 
@@ -1447,7 +1447,7 @@ class TelegramControlCentre:
                     f"Connector `{cname}.{action}` (HTTP {res['status_code']}):\n```json\n{res['output'][:2500]}\n```",
                 )
             except Exception as exc:
-                await self._send_safe_text(update.effective_message, f"❌ Connector call failed: {exc}")
+                await self._send_safe_text(update.effective_message, f"Connector call failed: {exc}")
             return
 
         await self._send_safe_text(
@@ -1467,7 +1467,7 @@ class TelegramControlCentre:
         if not sync.is_configured():
             await self._send_safe_text(
                 update.effective_message,
-                "⚠️ Cloud backup requires `GITHUB_BACKUP_TOKEN` (a GitHub PAT with `gist` scope) "
+                "Cloud backup requires `GITHUB_BACKUP_TOKEN` (a GitHub PAT with `gist` scope) "
                 "set in Heroku Config Vars or `/mcp auth GITHUB_BACKUP_TOKEN <token>`.",
             )
             return
@@ -1479,13 +1479,13 @@ class TelegramControlCentre:
                 self.secrets.load_vault_secrets(self.orchestrator.db)
                 self.orchestrator.mcp_manager.reload_configs()
             await self._send_safe_text(
-                update.effective_message, f"{'✅' if ok else '⚠️'} {msg}"
+                update.effective_message, f"{'OK' if ok else 'WARN'} {msg}"
             )
             return
 
         ok, msg = await sync.backup_to_gist(db=self.orchestrator.db)
         await self._send_safe_text(
-            update.effective_message, f"{'✅' if ok else '⚠️'} {msg}"
+            update.effective_message, f"{'OK' if ok else 'WARN'} {msg}"
         )
 
     async def handle_callback_query(
@@ -1504,7 +1504,7 @@ class TelegramControlCentre:
             req = self.orchestrator.permissions.resolve_approval(apr_id, approved=approved)
             note = await self._apply_approval_side_effects(req, approved=approved) if req else ""
             status_txt = (
-                f"{'✅ APPROVED' if approved else '❌ REJECTED'} `{apr_id}`{note}"
+                f"{'APPROVED' if approved else 'REJECTED'} `{apr_id}`{note}"
                 if req
                 else f"Approval `{apr_id}` not found."
             )
@@ -1526,7 +1526,7 @@ class TelegramControlCentre:
             await self.handle_models(update, context)
         elif data == "ui:memory":
             snapshot = self.orchestrator.cortex.get_frozen_snapshot()
-            await self._send_safe_text(msg_target, "🧠 **Cortex Core Snapshot:**\n" + snapshot)
+            await self._send_safe_text(msg_target, "**Cortex Core Snapshot:**\n" + snapshot)
         elif data == "ui:audit":
             await self.handle_audit(update, context)
         elif data == "ui:content":
@@ -1542,10 +1542,10 @@ class TelegramControlCentre:
                 self.active_agent = target
                 await self._send_safe_text(
                     msg_target,
-                    f"✅ Switched active chat target to `{target}` ({target_agent.role}).",
+                    f"Switched active chat target to `{target}` ({target_agent.role}).",
                 )
             else:
-                await self._send_safe_text(msg_target, f"⚠️ Agent `{target}` is not active.")
+                await self._send_safe_text(msg_target, f"Agent `{target}` is not active.")
         elif data.startswith("ui:mode:"):
             mode = data.split("ui:mode:", 1)[1].lower().strip()
             if mode in {"concise", "balanced", "deep"}:
@@ -1562,7 +1562,7 @@ class TelegramControlCentre:
                 saved = self._recent_prompts.get(t_id)
                 if not saved:
                     await self._send_safe_text(
-                        msg_target, "⚠️ Original prompt expired from memory; resend your message."
+                        msg_target, "Original prompt expired from memory; resend your message."
                     )
                     return
                 orig_prompt, orig_agent = saved
@@ -1607,7 +1607,7 @@ class TelegramControlCentre:
             )
             await self._send_safe_text(
                 update.effective_message,
-                f"💰 **Token Budget Settings**\n"
+                f"**Token Budget Settings**\n"
                 f"• Per-Task Token Budget: `{self.settings.default_task_token_budget:,}`\n"
                 f"• Daily Background Cap: `{self.settings.daily_background_token_budget:,}`\n"
                 f"• Today's Total Spend: `{wd['daily_tokens']:,} / {wd['daily_token_cap']:,}`\n\n"
@@ -1623,7 +1623,7 @@ class TelegramControlCentre:
         self.settings.save_runtime_config()
         await self._send_safe_text(
             update.effective_message,
-            f"✅ Updated per-task token budget to `{new_val:,}` tokens (saved to runtime config).",
+            f"Updated per-task token budget to `{new_val:,}` tokens (saved to runtime config).",
         )
 
     async def handle_meeting(
@@ -1655,7 +1655,7 @@ class TelegramControlCentre:
         if not participants:
             await self._send_safe_text(
                 update.effective_message,
-                "⚠️ No active dynamic specialists found yet. Run `/team <objective>` first or ask Manager to assemble a team.",
+                "No active dynamic specialists found yet. Run `/team <objective>` first or ask Manager to assemble a team.",
             )
             return
 
@@ -1696,7 +1696,7 @@ class TelegramControlCentre:
                 else "(none)"
             )
             text = (
-                f"🏛️ **Meeting Summary (`{summary.meeting_id}` | project=`{project_slug}`)**\n"
+                f"**Meeting Summary (`{summary.meeting_id}` | project=`{project_slug}`)**\n"
                 f"**Participants:** {', '.join(summary.participants)}\n"
                 f"**Rounds:** {len(summary.rounds)} | **Tokens:** {summary.total_tokens}\n\n"
                 f"**Consensus & Decision:**\n{summary.consensus}\n\n"
@@ -1705,7 +1705,7 @@ class TelegramControlCentre:
             await bubble.finish(text)
         except Exception as exc:
             self.orchestrator.tasks.update_status(task.task_id, TaskStatus.FAILED, error=str(exc))
-            await bubble.finish(f"❌ Meeting failed: {exc}")
+            await bubble.finish(f"Meeting failed: {exc}")
 
     async def handle_bots(
         self, update: Update, context: ContextTypes.DEFAULT_TYPE
@@ -1724,7 +1724,7 @@ class TelegramControlCentre:
             ] or ["(no sub-bots registered yet)"]
             await self._send_safe_text(
                 update.effective_message,
-                "🤖 **Connected Sub-Bots:**\n"
+                "**Connected Sub-Bots:**\n"
                 + "\n".join(lines)
                 + "\n\nCommands: `/bots create <role>`, `/bots register <role> <BOT_TOKEN> [agent_id]`, `/bots stop <bot_id>`, `/bots forward <bot_or_role> <on|off>`",
             )
@@ -1746,22 +1746,22 @@ class TelegramControlCentre:
                 await self._auto_cloud_backup()
                 await self._send_safe_text(
                     update.effective_message,
-                    f"✅ Sub-bot @{rec.username} (`{rec.bot_id}`) registered for `{rec.role_or_department}` -> `{rec.assigned_agent_id}` and polling live! (Token message deleted & encrypted.)",
+                    f"Sub-bot @{rec.username} (`{rec.bot_id}`) registered for `{rec.role_or_department}` -> `{rec.assigned_agent_id}` and polling live! (Token message deleted & encrypted.)",
                 )
             except Exception as exc:
-                await self._send_safe_text(update.effective_message, f"❌ Failed registering sub-bot: {exc}")
+                await self._send_safe_text(update.effective_message, f"Failed registering sub-bot: {exc}")
         elif sub == "stop" and len(args) >= 2:
             ok = await bf.stop_sub_bot(args[1])
             await self._send_safe_text(
                 update.effective_message,
-                f"✅ Stopped sub-bot `{args[1]}`." if ok else f"Sub-bot `{args[1]}` not found.",
+                f"Stopped sub-bot `{args[1]}`." if ok else f"Sub-bot `{args[1]}` not found.",
             )
         elif sub == "forward" and len(args) >= 3:
             enabled = args[2].lower() in {"on", "true", "yes", "1"}
             ok = bf.set_forwarding(args[1], enabled)
             await self._send_safe_text(
                 update.effective_message,
-                f"✅ Forwarding {'ENABLED' if enabled else 'DISABLED'} for `{args[1]}`."
+                f"Forwarding {'ENABLED' if enabled else 'DISABLED'} for `{args[1]}`."
                 if ok
                 else f"Sub-bot matching `{args[1]}` not found.",
             )
@@ -1785,18 +1785,18 @@ class TelegramControlCentre:
                 for r in rows
             ] or ["(no discovered candidates recorded yet)"]
             await self._send_safe_text(
-                update.effective_message, "🔎 **Discovered AI Providers:**\n" + "\n".join(lines)
+                update.effective_message, "**Discovered AI Providers:**\n" + "\n".join(lines)
             )
             return
 
         await self._send_safe_text(
-            update.effective_message, "🔎 Running Free AI API Discovery & Testing cycle..."
+            update.effective_message, "Running Free AI API Discovery & Testing cycle..."
         )
         summary = await disc.run_discovery_cycle()
         or_info = summary.get("openrouter_free", {}) or {}
         await self._send_safe_text(
             update.effective_message,
-            f"✅ Discovery Cycle Complete:\n"
+            f"Discovery Cycle Complete:\n"
             f"• OpenRouter free models verified: {len(or_info.get('verified', []))}\n"
             f"• Web free API findings staged: {summary.get('web_findings_count', 0)}\n"
             f"• Unavailable configured providers: {', '.join(summary.get('unavailable_providers', [])) or 'none'}",
@@ -1813,12 +1813,12 @@ class TelegramControlCentre:
         if sub == "status":
             jobs = sched.list_jobs()
             lines = [
-                f"• `{j['job_name']}`: {'🟢 ENABLED' if j['enabled'] else '⚪ DISABLED'} | every {j['interval_seconds']}s | last={j['last_status']} ({j['last_run_at'] or 'never'})"
+                f"• `{j['job_name']}`: {'ENABLED' if j['enabled'] else 'DISABLED'} | every {j['interval_seconds']}s | last={j['last_status']} ({j['last_run_at'] or 'never'})"
                 for j in jobs
             ] or ["(no jobs configured)"]
             await self._send_safe_text(
                 update.effective_message,
-                f"⏱️ **Autonomous Background Scheduler** (daily budget={self.settings.daily_background_token_budget} tokens):\n"
+                f"**Autonomous Background Scheduler** (daily budget={self.settings.daily_background_token_budget} tokens):\n"
                 + "\n".join(lines)
                 + "\n\nUse `/autonomy enable <job>`, `/autonomy disable <job>`, or `/autonomy run <job>`.",
             )
@@ -1827,13 +1827,13 @@ class TelegramControlCentre:
             ok = sched.set_job_enabled(args[1], enabled)
             await self._send_safe_text(
                 update.effective_message,
-                f"✅ Job `{args[1]}` {'enabled' if enabled else 'disabled'}."
+                f"Job `{args[1]}` {'enabled' if enabled else 'disabled'}."
                 if ok
                 else f"Unknown job `{args[1]}`.",
             )
         elif sub == "run" and len(args) >= 2:
             res = await sched.run_job_now(args[1])
-            await self._send_safe_text(update.effective_message, f"⏱️ Job `{args[1]}`: {res}")
+            await self._send_safe_text(update.effective_message, f"Job `{args[1]}`: {res}")
         else:
             await self._send_safe_text(
                 update.effective_message,
@@ -1853,7 +1853,7 @@ class TelegramControlCentre:
             ok, cnt, msg = audit.verify_chain()
             await self._send_safe_text(
                 update.effective_message,
-                f"{'🔒 ✅' if ok else '🚨 ❌'} **Audit Hash-Chain Verification ({cnt} entries):**\n{msg}",
+                f"{'OK:' if ok else 'TAMPERED:'} **Audit Hash-Chain Verification ({cnt} entries):**\n{msg}",
             )
         elif sub == "recent":
             lim = int(args[1]) if len(args) > 1 and args[1].isdigit() else 12
@@ -1863,19 +1863,19 @@ class TelegramControlCentre:
                 for r in rows
             ] or ["(no security audit entries yet)"]
             await self._send_safe_text(
-                update.effective_message, "🛡️ **Recent Security Audit Events:**\n" + "\n".join(lines)
+                update.effective_message, "**Recent Security Audit Events:**\n" + "\n".join(lines)
             )
         else:
             wd = audit.run_watchdog_check(
                 gateway=self.orchestrator.gateway,
                 permissions=self.orchestrator.permissions,
             )
-            alerts = "\n".join(f"⚠️ {a}" for a in wd["alerts"]) if wd["alerts"] else "✅ None"
+            alerts = "\n".join(f"- {a}" for a in wd["alerts"]) if wd["alerts"] else "None"
             await self._send_safe_text(
                 update.effective_message,
-                f"🛡️ **Security & Production Watchdog**\n"
-                f"• Status: {'🟢 HEALTHY' if wd['healthy'] else '🔴 ALERTS ACTIVE'}\n"
-                f"• Audit Chain: {'✅ Intact' if wd['chain_ok'] else '❌ BROKEN'} ({wd['audit_entries']} entries)\n"
+                f"**Security & Production Watchdog**\n"
+                f"• Status: {'HEALTHY' if wd['healthy'] else 'ALERTS ACTIVE'}\n"
+                f"• Audit Chain: {'Intact' if wd['chain_ok'] else 'BROKEN'} ({wd['audit_entries']} entries)\n"
                 f"• Daily Token Spend: `{wd['daily_tokens']} / {wd['daily_token_cap']}`\n"
                 f"• Pending Approvals: {wd['pending_approvals']}\n"
                 f"• Alerts:\n{alerts}",
@@ -1898,7 +1898,7 @@ class TelegramControlCentre:
             ] or ["(no content drafts yet)"]
             await self._send_safe_text(
                 update.effective_message,
-                "🎬 **Content & Social Studio Queue:**\n"
+                "**Content & Social Studio Queue:**\n"
                 + "\n".join(lines)
                 + "\n\nCommands: `/content list`, `/content draft <platform> <title> | <body>`, "
                 "`/content chart <title> <k=v,k2=v2>`, `/content queue <draft_id> [connector]`",
@@ -1912,7 +1912,7 @@ class TelegramControlCentre:
             rec = cs.create_draft(platform=platform, title=title.strip(), body=body.strip())
             await self._send_safe_text(
                 update.effective_message,
-                f"📝 Saved draft `{rec['draft_id']}` for `{rec['platform']}`.\n"
+                f"Saved draft `{rec['draft_id']}` for `{rec['platform']}`.\n"
                 f"Submit for approval with `/content queue {rec['draft_id']}`.",
             )
         elif sub == "chart" and len(args) >= 3:
@@ -1934,7 +1934,7 @@ class TelegramControlCentre:
             chart_path = cs.render_bar_chart(title=title, data=data)
             with chart_path.open("rb") as f:
                 if hasattr(update.effective_message, "reply_photo"):
-                    await update.effective_message.reply_photo(photo=f, caption=f"📊 {title}")
+                    await update.effective_message.reply_photo(photo=f, caption=f"{title}")
                 else:
                     await update.effective_message.reply_document(document=f, filename=chart_path.name)
         elif sub == "queue" and len(args) >= 2:
@@ -1944,11 +1944,11 @@ class TelegramControlCentre:
                 req = cs.queue_for_approval(draft_id=draft_id, connector_name=connector_name)
                 await self._send_safe_text(
                     update.effective_message,
-                    f"⏳ Queued `{draft_id}` for owner approval (`{req.approval_id}`).\n"
+                    f"Queued `{draft_id}` for owner approval (`{req.approval_id}`).\n"
                     f"Use `/approve {req.approval_id}` to publish or export.",
                 )
             except Exception as exc:
-                await self._send_safe_text(update.effective_message, f"❌ Failed: {exc}")
+                await self._send_safe_text(update.effective_message, f"Failed: {exc}")
         else:
             await self._send_safe_text(
                 update.effective_message,
@@ -1974,13 +1974,13 @@ class TelegramControlCentre:
                 updated_files = apply_tar_bundle_bytes(raw_bytes)
                 reloaded, box_status = await self._post_update_refresh()
                 box_line = (
-                    f"\nBox: {'✅' if box_status[0] else '⚠️'} {box_status[1]}"
+                    f"\nBox: {'OK:' if box_status[0] else 'WARN:'} {box_status[1]}"
                     if box_status
                     else ""
                 )
                 await self._send_safe_text(
                     update.effective_message,
-                    f"🚀 Over-the-air update applied!\n"
+                    f"Over-the-air update applied!\n"
                     f"Updated {len(updated_files)} files on Drive, hot-reloaded {len(reloaded)} modules, "
                     f"and refreshed skills (zero .ipynb re-upload needed).{box_line}",
                 )
@@ -1996,20 +1996,20 @@ class TelegramControlCentre:
                 meta = self.orchestrator.skills.install_skill(saved.stem, content)
                 await self._send_safe_text(
                     update.effective_message,
-                    f"🧩 Uploaded and installed skill '{meta.name}'.",
+                    f"Uploaded and installed skill '{meta.name}'.",
                 )
                 return
 
             read_res = self.orchestrator.files.read_document(saved.name, bucket="uploads")
             await self._send_safe_text(
                 update.effective_message,
-                f"📄 Uploaded `{saved.name}` ({read_res.size_bytes} bytes) to Drive.\n"
+                f"Uploaded `{saved.name}` ({read_res.size_bytes} bytes) to Drive.\n"
                 f"Metadata: {read_res.metadata}\n"
                 "Ask any agent to analyze or summarize it.",
             )
         except Exception as exc:
             await self._send_safe_text(
-                update.effective_message, f"❌ Document upload rejected: {exc}"
+                update.effective_message, f"Document upload rejected: {exc}"
             )
 
     async def handle_text_message(
@@ -2028,15 +2028,15 @@ class TelegramControlCentre:
                 results = []
                 for cfg in cfgs:
                     ok, msg = await self.orchestrator.mcp_manager.connect_server(cfg.name)
-                    results.append(f"• `{cfg.name}` (`{cfg.transport}`): {'✅' if ok else '⚠️'} {msg}")
+                    results.append(f"• `{cfg.name}` (`{cfg.transport}`): {'OK' if ok else 'WARN'} {msg}")
                 await self._send_safe_text(
                     update.effective_message,
-                    "🔌 **Auto-imported MCP config:**\n" + "\n".join(results),
+                    "**Auto-imported MCP config:**\n" + "\n".join(results),
                 )
                 return
             except Exception as exc:
                 await self._send_safe_text(
-                    update.effective_message, f"❌ Invalid `mcpServers` JSON: {exc}"
+                    update.effective_message, f"Invalid `mcpServers` JSON: {exc}"
                 )
                 return
 

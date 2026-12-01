@@ -462,7 +462,7 @@ class AIDiscoveryService:
             "timestamp": _now_iso(),
         }
         if (or_summary.get("verified") or web_hits) and self._forward_callback:
-            lines = ["🔎 **Free AI API Discovery Report**"]
+            lines = ["**Free AI API Discovery Report**"]
             if or_summary.get("verified"):
                 lines.append("New verified OpenRouter `:free` models: " + ", ".join(or_summary["verified"]))
             for w in web_hits[:4]:

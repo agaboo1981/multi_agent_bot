@@ -239,7 +239,7 @@ class BaseAgent:
                         task_id=ctx.task_id,
                     )
                 except BudgetExceededError as bexc:
-                    fallback_notices.append(f"⚠️ Token budget cap reached ({bexc}); synthesizing collected work cleanly.")
+                    fallback_notices.append(f"Token budget cap reached ({bexc}); synthesizing collected work cleanly.")
                     messages.append(
                         LLMMessage(
                             role="user",

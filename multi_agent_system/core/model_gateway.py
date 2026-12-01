@@ -386,7 +386,7 @@ class ModelGateway:
                 if idx > 0 and failure_reasons:
                     response.fallback_used = True
                     response.fallback_notice = (
-                        f"⚠️ Model fallback activated for {agent_name}: "
+                        f"Model fallback activated for {agent_name}: "
                         f"'{primary_name}:{primary_model}' failed ({failure_reasons[0]}). "
                         f"Switched to '{prov_name}:{response.model}'."
                     )

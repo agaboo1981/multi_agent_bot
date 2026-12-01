@@ -759,13 +759,13 @@ def test_16_telegram_html_renderer_and_expandable_thought_bubble() -> None:
         collapsed=False,
     )
     assert "<blockquote expandable>" in live_thought
-    assert "💭 <b>Thinking</b>" in live_thought
+    assert "<b>Thinking</b>" in live_thought
 
     done_thought = format_expandable_thoughts(
         ["MANAGER delegated to RESEARCHER", "RESEARCHER running web_search"],
         collapsed=True,
     )
-    assert "<blockquote expandable>💭 <b>Thought process (2 steps)</b>" in done_thought
+    assert "<blockquote expandable><b>Thought process (2 steps)</b>" in done_thought
 
 
 # 17. Encrypted SQLite Secret Vault & Telegram secret message auto-deletion

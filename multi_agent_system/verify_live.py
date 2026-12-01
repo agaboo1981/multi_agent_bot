@@ -72,7 +72,7 @@ async def verify_live_integrations(send_telegram_ping: bool = False) -> dict[str
                             await bot.send_message(
                                 chat_id=owner_id,
                                 text=(
-                                    "✅ Personal Multi-Agent AI OS CLI verification succeeded.\n"
+                                    "Personal Multi-Agent AI OS CLI verification succeeded.\n"
                                     f"Bot: @{me.username}\n"
                                     f"Simular Box: {'Connected' if report['simular_box']['connected'] else 'Not connected'}"
                                 ),
