@@ -7,7 +7,7 @@ from multi_agent_system.core.agent_registry import AgentSpec
 from multi_agent_system.core.model_gateway import ModelGateway
 from multi_agent_system.core.permissions import PermissionManager
 from multi_agent_system.core.task_manager import TaskManager
-from multi_agent_system.memory.hermes_memory import HermesMemoryEngine
+from multi_agent_system.memory.cortex_memory import CortexMemoryEngine
 from multi_agent_system.memory.memory_manager import SQLiteMemoryManager
 from multi_agent_system.skills.skill_manager import SkillManager
 
@@ -24,7 +24,7 @@ class DynamicAgent(BaseAgent):
         tasks: TaskManager,
         permissions: PermissionManager,
         tool_registry: dict[str, ToolBinding],
-        hermes_memory: HermesMemoryEngine | None = None,
+        cortex_memory: CortexMemoryEngine | None = None,
     ) -> None:
         super().__init__(
             gateway=gateway,
@@ -33,7 +33,7 @@ class DynamicAgent(BaseAgent):
             tasks=tasks,
             permissions=permissions,
             tool_registry=tool_registry,
-            hermes_memory=hermes_memory,
+            cortex_memory=cortex_memory,
         )
         self.spec = spec
         self.name = spec.agent_id

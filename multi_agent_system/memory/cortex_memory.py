@@ -1,11 +1,12 @@
-"""Hermes Agent-inspired Markdown + SQLite dual-layer persistent memory engine.
+"""Cortex dual-layer Markdown + SQLite FTS5 persistent memory engine.
 
 Implements:
 - Tightly budgeted core Markdown files (`SOUL.md`, `USER.md` <= 1,375 chars, `MEMORY.md` <= 2,200 chars)
   injected as a frozen session snapshot for prompt-cache stability.
 - Structured domain directories (`projects/<slug>.md`, `decisions/decisions.md`,
   `knowledge/<topic>.md`, `agents/<agent_id>.md`, `preferences.md`).
-- SQLite `markdown_memory_index` for selective, relevance-based retrieval without context bloat.
+- Native SQLite FTS5 BM25 full-text index (`cortex_memory_fts`) + `markdown_memory_index`
+  for fast, selective, relevance-based retrieval without context bloat.
 - Intelligent consolidation, deduplication, and conflict-preserving provenance.
 """
 
@@ -13,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import re
+import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -55,8 +57,8 @@ class RetrievedMemory:
     score: float
 
 
-class HermesMemoryEngine:
-    """Dual-layer Hermes Markdown + SQLite indexed memory system."""
+class CortexMemoryEngine:
+    """Dual-layer Cortex Markdown + SQLite FTS5 indexed memory system."""
 
     SECRET_PATTERNS = (
         re.compile(r"(?i)\b(api[_-]?key|password|secret[_-]?key|auth[_-]?token)\s*[:=]\s*\S+"),
@@ -72,8 +74,16 @@ class HermesMemoryEngine:
         self.db = db
         self.secrets = secrets
         self.root = settings.memory_dir
+        self._fts_enabled = self._detect_fts5()
         self._ensure_layout()
         self.reindex_all()
+
+    def _detect_fts5(self) -> bool:
+        try:
+            self.db.fetchone("SELECT count(*) AS cnt FROM cortex_memory_fts")
+            return True
+        except sqlite3.OperationalError:
+            return False
 
     @property
     def soul_path(self) -> Path:
@@ -190,9 +200,22 @@ class HermesMemoryEngine:
                 datetime.now(timezone.utc).isoformat(),
             ),
         )
+        if self._fts_enabled:
+            try:
+                with self.db.transaction() as conn:
+                    conn.execute("DELETE FROM cortex_memory_fts WHERE rel_path = ?", (rel,))
+                    conn.execute(
+                        """
+                        INSERT INTO cortex_memory_fts (rel_path, category, project_slug, title, tags, content)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                        (rel, category, project_slug, heading, tags, content),
+                    )
+            except sqlite3.OperationalError:
+                self._fts_enabled = False
 
     def reindex_all(self) -> int:
-        """Synchronize all Markdown memory files into the SQLite search index."""
+        """Synchronize all Markdown memory files into the SQLite & FTS5 search index."""
         count = 0
         for p, cat in (
             (self.soul_path, "soul"),
@@ -236,7 +259,6 @@ class HermesMemoryEngine:
             return
         bullet = safe_entry if safe_entry.startswith("- ") else f"- [{_utc_stamp()}] {safe_entry}"
         existing = path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
-        # Deduplicate ignoring timestamp prefix
         norm_new = re.sub(r"^- \[\d{4}-\d{2}-\d{2} [^\]]+\]\s*", "", bullet).lower()
         for ln in existing.splitlines():
             norm_old = re.sub(r"^- \[\d{4}-\d{2}-\d{2} [^\]]+\]\s*", "", ln.strip()).lower()
@@ -252,7 +274,7 @@ class HermesMemoryEngine:
     def _enforce_char_budget(
         self, content: str, max_chars: int, archive_topic: str
     ) -> str:
-        """Archive oldest non-header bullets into memory/knowledge/ to honor Hermes char caps."""
+        """Archive oldest non-header bullets into memory/knowledge/ to honor Cortex char caps."""
         lines = content.splitlines()
         headers = [ln for ln in lines if ln.startswith("#") or not ln.strip()]
         bullets = [ln for ln in lines if ln.strip() and not ln.startswith("#")]
@@ -263,7 +285,11 @@ class HermesMemoryEngine:
 
         if archived:
             arch_path = self.knowledge_dir / f"{slugify(archive_topic)}.md"
-            prev = arch_path.read_text(encoding="utf-8", errors="replace") if arch_path.exists() else f"# {archive_topic.replace('_', ' ').title()}\n\n"
+            prev = (
+                arch_path.read_text(encoding="utf-8", errors="replace")
+                if arch_path.exists()
+                else f"# {archive_topic.replace('_', ' ').title()}\n\n"
+            )
             arch_path.write_text(prev.rstrip() + "\n" + "\n".join(archived) + "\n", encoding="utf-8")
             self._index_file(arch_path, "knowledge")
 
@@ -416,6 +442,30 @@ class HermesMemoryEngine:
         self._append_bullet_dedup(a_path, note, category="agent")
         return a_path
 
+    def _query_fts5_scores(self, terms: list[str]) -> dict[str, float]:
+        """Query native SQLite FTS5 index with BM25 weighting; return rel_path -> positive boost."""
+        if not self._fts_enabled or not terms:
+            return {}
+        fts_query = " OR ".join(f'"{t}"' for t in terms[:10])
+        try:
+            rows = self.db.fetchall(
+                """
+                SELECT rel_path, bm25(cortex_memory_fts) AS rank
+                FROM cortex_memory_fts
+                WHERE cortex_memory_fts MATCH ? AND category NOT IN ('soul', 'user', 'core')
+                LIMIT 25
+                """,
+                (fts_query,),
+            )
+        except sqlite3.OperationalError:
+            return {}
+        boosts: dict[str, float] = {}
+        for row in rows:
+            # SQLite bm25() returns negative scores where smaller (more negative) is more relevant
+            raw_rank = float(row["rank"] or 0.0)
+            boosts[row["rel_path"]] = max(0.5, abs(raw_rank) + 1.0)
+        return boosts
+
     def retrieve_relevant_context(
         self,
         query: str,
@@ -423,8 +473,11 @@ class HermesMemoryEngine:
         agent_id: str | None = None,
         max_chars: int = 3800,
     ) -> list[RetrievedMemory]:
-        """Selectively retrieve relevant Markdown memories without loading the whole directory."""
-        q_tokens = set(re.findall(r"[a-z0-9_]{2,}", (query or "").lower()))
+        """Selectively retrieve relevant Markdown memories using FTS5 BM25 + metadata boost."""
+        q_terms = re.findall(r"[a-z0-9_]{2,}", (query or "").lower())
+        q_tokens = set(q_terms)
+        fts_boosts = self._query_fts5_scores(list(dict.fromkeys(q_terms)))
+
         rows = self.db.fetchall(
             "SELECT * FROM markdown_memory_index WHERE category NOT IN ('soul', 'user', 'core')"
         )
@@ -432,7 +485,7 @@ class HermesMemoryEngine:
         target_slug = slugify(project_slug) if project_slug else None
 
         for row in rows:
-            score = 0.0
+            score = fts_boosts.get(row["rel_path"], 0.0)
             if target_slug and row["project_slug"] == target_slug:
                 score += 5.0
             if agent_id and row["rel_path"] == f"agents/{slugify(agent_id)}.md":
@@ -480,7 +533,7 @@ class HermesMemoryEngine:
         return selected
 
     def maintain_and_consolidate(self) -> dict[str, Any]:
-        """Periodic maintenance: deduplicate lines, enforce Hermes char caps, and reindex."""
+        """Periodic maintenance: deduplicate lines, enforce Cortex char caps, and reindex."""
         stats = {"deduped_files": 0, "trimmed_files": [], "indexed_files": 0}
         for path, cap, topic in (
             (self.user_path, USER_MD_CHAR_LIMIT, "user_profile_archive"),

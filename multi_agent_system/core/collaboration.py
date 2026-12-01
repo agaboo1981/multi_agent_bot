@@ -12,7 +12,7 @@ from multi_agent_system.agents.base_agent import AgentExecutionResult, Execution
 from multi_agent_system.config.settings import SystemSettings
 from multi_agent_system.core.agent_registry import AgentRegistry
 from multi_agent_system.memory.database import DatabaseManager
-from multi_agent_system.memory.hermes_memory import HermesMemoryEngine, slugify
+from multi_agent_system.memory.cortex_memory import CortexMemoryEngine, slugify
 
 VALID_MESSAGE_TYPES = {
     "INFO_REQUEST",
@@ -64,13 +64,13 @@ class CollaborationEngine:
         settings: SystemSettings,
         db: DatabaseManager,
         registry: AgentRegistry,
-        hermes: HermesMemoryEngine,
+        cortex: CortexMemoryEngine,
         invoke_agent_fn: Callable[[str, str, ExecutionContext], Awaitable[AgentExecutionResult]],
     ) -> None:
         self.settings = settings
         self.db = db
         self.registry = registry
-        self.hermes = hermes
+        self.cortex = cortex
         self._invoke_agent = invoke_agent_fn
 
     def post_message(
@@ -376,7 +376,7 @@ class CollaborationEngine:
                 _now_iso(),
             ),
         )
-        self.hermes.record_decision(
+        self.cortex.record_decision(
             title=f"Meeting: {topic[:80]}",
             decision=synth_res.summary[:900],
             rationale=f"Synthesized across {len(participants)} specialists in {len(rounds_log)} bounded rounds.",

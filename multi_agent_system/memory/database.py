@@ -392,3 +392,19 @@ class DatabaseManager:
         with self.transaction() as conn:
             for stmt in ddl_statements:
                 conn.execute(stmt)
+            try:
+                conn.execute(
+                    """
+                    CREATE VIRTUAL TABLE IF NOT EXISTS cortex_memory_fts USING fts5(
+                        rel_path UNINDEXED,
+                        category UNINDEXED,
+                        project_slug UNINDEXED,
+                        title,
+                        tags,
+                        content,
+                        tokenize='porter unicode61'
+                    );
+                    """
+                )
+            except sqlite3.OperationalError:
+                pass

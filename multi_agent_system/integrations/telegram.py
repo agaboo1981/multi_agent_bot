@@ -243,13 +243,13 @@ class TelegramControlCentre:
             "/autonomy `[status|enable|disable|run]` — Inspect or control background jobs\n"
             "/mcp `[list|search|add|connect|remove|tools|auth]` — Universal MCP Hub\n"
             "/connectors `[list|add|auth|call]` — Direct REST & Webhook Connectors\n"
-            "/memory `<search|list|delete|update|hermes>` — Inspect SQLite & Hermes Markdown memory\n"
+            "/memory `<search|list|delete|update|cortex>` — Inspect SQLite & Cortex Markdown memory\n"
             "/files `[list|get <name>]` — List or download Drive files\n"
             "/skills `[list|info <name>|add <name> <md>]` — Manage SKILL.md skills\n"
             "/approve `<id>` / `/reject <id>` — Approve or reject sensitive actions\n"
             "/cancel `<task_id>` — Cancel running or paused task\n"
             "/box_auth `[callback_url]` — Start or complete Box OAuth flow\n"
-            "/backup `[restore]` — Encrypt & sync SQLite + Hermes memory to cloud backup\n"
+            "/backup `[restore]` — Encrypt & sync SQLite + Cortex memory to cloud backup\n"
             "/update `[git_repo_url]` — Pull updates from Git or upload `.tar.gz`\n\n"
             "Shortcuts: prefix any message with `@<agent_id>` to message a specialist directly, "
             "or paste a `{\"mcpServers\": ...}` JSON block to auto-connect MCP servers."
@@ -308,9 +308,18 @@ class TelegramControlCentre:
             for m in mcp_statuses
         ]
 
+        poly_st = self.orchestrator.polyglot.get_runtime_status()
+        poly_line = (
+            f"Python={'✅'} | "
+            f"Rust Guard={'✅' if poly_st['rust_guard']['available'] else '⚪ fallback'} | "
+            f"Node Worker={'✅' if poly_st['node_worker']['available'] else '⚪ fallback'} | "
+            f"SQLite FTS5={'✅' if poly_st['sqlite_fts5'] else '⚪ fallback'}"
+        )
+
         text = (
             "📊 System Status\n"
             f"Active Agent: {self.active_agent.upper()}\n"
+            f"Polyglot Runtimes: {poly_line}\n"
             f"DB Path: {self.settings.db_path}\n"
             f"Token Usage by Provider: {usage or '{}'}\n\n"
             f"Box Computer: connected={box_st['connected']}, auth={box_st['auth_mode']}, "
@@ -571,28 +580,28 @@ class TelegramControlCentre:
                 update.effective_message,
                 "Usage:\n/memory search <query>\n/memory list <preference|agent|project|decision|conversation>\n"
                 "/memory update <category> <id> <new_text>\n/memory delete <category> <id>\n"
-                "/memory hermes <snapshot|consolidate|read <query>>",
+                "/memory cortex <snapshot|consolidate|read <query>>",
             )
             return
         sub = args[0].lower()
         mem = self.orchestrator.memory
-        if sub == "hermes":
-            h_sub = args[1].lower() if len(args) > 1 else "snapshot"
-            hermes = self.orchestrator.hermes
-            if h_sub == "snapshot":
+        if sub == "cortex":
+            c_sub = args[1].lower() if len(args) > 1 else "snapshot"
+            cortex = self.orchestrator.cortex
+            if c_sub == "snapshot":
                 await self._send_safe_text(
                     update.effective_message,
-                    "🧠 **Hermes Memory Frozen Snapshot:**\n" + hermes.get_frozen_snapshot(),
+                    "🧠 **Cortex Memory Frozen Snapshot:**\n" + cortex.get_frozen_snapshot(),
                 )
-            elif h_sub == "consolidate":
-                stats = hermes.maintain_and_consolidate()
+            elif c_sub == "consolidate":
+                stats = cortex.maintain_and_consolidate()
                 await self._send_safe_text(
                     update.effective_message,
-                    f"🧹 **Hermes Memory Maintenance Complete:** `{stats}`",
+                    f"🧹 **Cortex Memory Maintenance Complete:** `{stats}`",
                 )
-            elif h_sub == "read":
+            elif c_sub == "read":
                 q = " ".join(args[2:]).strip()
-                hits = hermes.retrieve_relevant_context(q or "overview")
+                hits = cortex.retrieve_relevant_context(q or "overview")
                 body = (
                     "\n".join(
                         f"- **{m.title}** (`{m.rel_path}`, score={m.score:.1f}):\n{m.content[:400]}"
@@ -603,12 +612,12 @@ class TelegramControlCentre:
                 )
                 await self._send_safe_text(
                     update.effective_message,
-                    "🔍 **Hermes Selective Retrieval:**\n" + body,
+                    "🔍 **Cortex Selective Retrieval:**\n" + body,
                 )
             else:
                 await self._send_safe_text(
                     update.effective_message,
-                    "Usage: `/memory hermes <snapshot|consolidate|read <query>>`",
+                    "Usage: `/memory cortex <snapshot|consolidate|read <query>>`",
                 )
             return
         if sub == "search":
@@ -885,6 +894,7 @@ class TelegramControlCentre:
         from multi_agent_system.core import model_router as _mr_mod
         from multi_agent_system.core import orchestrator as _orch_mod
         from multi_agent_system.core import permissions as _perm_mod
+        from multi_agent_system.core import polyglot_bridge as _poly_mod
         from multi_agent_system.core import scheduler as _sched_mod
         from multi_agent_system.core import task_manager as _tm_mod
         from multi_agent_system.core.updater import hot_reload_modules
@@ -896,7 +906,7 @@ class TelegramControlCentre:
         from multi_agent_system.integrations import mcp_manager as _mcp_mod
         from multi_agent_system.integrations import telegram as _tg_mod
         from multi_agent_system.integrations import web_research as _web_mod
-        from multi_agent_system.memory import hermes_memory as _hm_mod
+        from multi_agent_system.memory import cortex_memory as _cm_mod
         from multi_agent_system.skills import skill_manager as _sm_mod
 
         reloaded = hot_reload_modules()
@@ -910,7 +920,8 @@ class TelegramControlCentre:
         orch.tasks.__class__ = _tm_mod.TaskManager
         orch.files.__class__ = _fm_mod.FileManager
         orch.skills.__class__ = _sm_mod.SkillManager
-        orch.hermes.__class__ = _hm_mod.HermesMemoryEngine
+        orch.cortex.__class__ = _cm_mod.CortexMemoryEngine
+        orch.polyglot.__class__ = _poly_mod.PolyglotBridge
         orch.registry.__class__ = _ar_mod.AgentRegistry
         orch.factory.__class__ = _af_mod.AgentFactory
         orch.collaboration.__class__ = _col_mod.CollaborationEngine
@@ -933,10 +944,7 @@ class TelegramControlCentre:
             tasks=orch.tasks,
             permissions=orch.permissions,
             tool_registry=orch.tool_registry,
-            hermes_memory=orch.hermes,
-            registry=orch.registry,
-            factory=orch.factory,
-            collaboration=orch.collaboration,
+            cortex_memory=orch.cortex,
         )
         orch.agents = {"manager": orch.manager}
         orch.collaboration.invoke_agent_fn = orch._invoke_any_agent

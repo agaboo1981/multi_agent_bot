@@ -11,3 +11,5 @@ __pycache__/
 *.sqlite3-wal
 *.sqlite3-shm
 logs/
+rust_core/target/
+node_worker/node_modules/

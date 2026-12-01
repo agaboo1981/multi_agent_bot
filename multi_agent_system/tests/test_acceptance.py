@@ -109,29 +109,29 @@ async def test_1_dynamic_team_creation_fintech_vs_simple(tmp_path: Path, monkeyp
         db.close()
 
 
-# 2. Hermes Memory persistence, bounded snapshot, selective retrieval, consolidation
+# 2. Cortex Memory persistence, bounded snapshot, selective retrieval, consolidation
 @pytest.mark.asyncio
-async def test_2_hermes_memory_persistence_and_selective_retrieval(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_2_cortex_memory_persistence_and_selective_retrieval(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     settings, secrets, db = _make_env(tmp_path, monkeypatch)
     orch = Orchestrator(settings, secrets, db)
-    hermes = orch.hermes
+    cortex = orch.cortex
 
-    hermes.update_user_profile("Software developer building Nigerian fintech systems.")
-    hermes.update_core_memory("Primary deployment targets: Google Colab & Heroku.")
-    hermes.set_preference("currency", "NGN")
-    hermes.update_project_memory(
+    cortex.update_user_profile("Software developer building Nigerian fintech systems.")
+    cortex.update_core_memory("Primary deployment targets: Google Colab & Heroku.")
+    cortex.set_preference("currency", "NGN")
+    cortex.update_project_memory(
         project_slug="fintech_ng",
         section="Integrations & Compliance",
         entry="Integrating Paystack & Flutterwave webhooks with CBN Tier-1 KYC limits.",
         title="Nigerian Fintech Platform",
     )
-    hermes.update_project_memory(
+    cortex.update_project_memory(
         project_slug="unrelated_recipe_app",
         section="Cooking Notes",
         entry="Italian pasta sauce timing and tomato basil temperatures.",
         title="Pasta App",
     )
-    hermes.record_decision(
+    cortex.record_decision(
         title="Payment Gateway",
         decision="Use Paystack primary with Flutterwave failover for Nigerian transfers",
         rationale="Higher bank transfer settlement reliability",
@@ -140,8 +140,8 @@ async def test_2_hermes_memory_persistence_and_selective_retrieval(tmp_path: Pat
         minority_opinions=["Minority note: evaluate latency overhead of dual webhook verification."],
     )
     # Deliberately add duplicate line to test deduplication/consolidation
-    hermes.update_core_memory("Primary deployment targets: Google Colab & Heroku.")
-    stats = hermes.maintain_and_consolidate()
+    cortex.update_core_memory("Primary deployment targets: Google Colab & Heroku.")
+    stats = cortex.maintain_and_consolidate()
     assert stats["indexed_files"] >= 4
     db.close()
 
@@ -150,12 +150,12 @@ async def test_2_hermes_memory_persistence_and_selective_retrieval(tmp_path: Pat
     db2 = DatabaseManager(settings2.db_path)
     try:
         orch2 = Orchestrator(settings2, secrets, db2)
-        snapshot = orch2.hermes.get_frozen_snapshot()
+        snapshot = orch2.cortex.get_frozen_snapshot()
         assert "fintech" in snapshot.lower()
-        assert len(orch2.hermes.user_path.read_text(encoding="utf-8")) <= 1375
-        assert len(orch2.hermes.memory_path.read_text(encoding="utf-8")) <= 2200
+        assert len(orch2.cortex.user_path.read_text(encoding="utf-8")) <= 1375
+        assert len(orch2.cortex.memory_path.read_text(encoding="utf-8")) <= 2200
 
-        retrieved = orch2.hermes.retrieve_relevant_context(
+        retrieved = orch2.cortex.retrieve_relevant_context(
             "Paystack KYC compliance",
             project_slug="fintech_ng",
         )
@@ -217,7 +217,7 @@ async def test_3_virtual_meeting_and_constructive_critique(tmp_path: Path, monke
         assert "Paystack" in summary.consensus
         row = db.fetchone("SELECT * FROM meeting_sessions WHERE meeting_id = ?", (summary.meeting_id,))
         assert row is not None
-        decisions_md = orch.hermes.decisions_path.read_text(encoding="utf-8")
+        decisions_md = orch.cortex.decisions_path.read_text(encoding="utf-8")
         assert "Select ledger & payment gateway resilience strategy" in decisions_md
     finally:
         db.close()
@@ -518,7 +518,7 @@ async def test_9_controlled_autonomy_guardrails(tmp_path: Path, monkeypatch: pyt
         scheduler = BackgroundScheduler(
             settings=settings,
             db=db,
-            hermes=orch.hermes,
+            cortex=orch.cortex,
             discovery=orch.discovery,
         )
         out = await scheduler.run_job_now("memory_maintenance")

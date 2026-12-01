@@ -1,0 +1,11 @@
+[package]
+name = "cortex_guard"
+version = "0.1.0"
+edition = "2021"
+description = "Zero-dependency Rust native security redaction, prompt-injection firewall, and BM25 scorer for Multi-Agent AI OS."
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true

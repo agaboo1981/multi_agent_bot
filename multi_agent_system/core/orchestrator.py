@@ -1,4 +1,4 @@
-"""Central Orchestrator wiring ManagerAgent, DynamicAgent Registry/Factory, Hermes Memory, Collaboration, AI Discovery, MCP/Box, and Task Lifecycle."""
+"""Central Orchestrator wiring ManagerAgent, DynamicAgent Registry/Factory, Cortex Memory, Collaboration, AI Discovery, MCP/Box, and Task Lifecycle."""
 
 from __future__ import annotations
 
@@ -26,6 +26,7 @@ from multi_agent_system.core.permissions import (
     SENSITIVE_OPERATION_CATEGORIES,
     PermissionManager,
 )
+from multi_agent_system.core.polyglot_bridge import PolyglotBridge
 from multi_agent_system.core.scheduler import BackgroundScheduler
 from multi_agent_system.core.task_manager import TaskManager, TaskRecord, TaskStatus
 from multi_agent_system.execution.python_runner import PythonRunner
@@ -38,7 +39,7 @@ from multi_agent_system.integrations.mcp_catalog import MCPCatalog
 from multi_agent_system.integrations.mcp_manager import MCPManager
 from multi_agent_system.integrations.web_research import WebResearchAdapter
 from multi_agent_system.memory.database import DatabaseManager
-from multi_agent_system.memory.hermes_memory import HermesMemoryEngine, slugify
+from multi_agent_system.memory.cortex_memory import CortexMemoryEngine, slugify
 from multi_agent_system.memory.memory_manager import SQLiteMemoryManager
 from multi_agent_system.providers.base import TokenUsage, ToolDefinition
 from multi_agent_system.skills.skill_manager import SkillManager
@@ -62,7 +63,8 @@ class Orchestrator:
         self.secrets.load_vault_secrets(db)
 
         self.memory = SQLiteMemoryManager(db=db, secrets=secrets)
-        self.hermes = HermesMemoryEngine(settings=settings, db=db, secrets=secrets)
+        self.cortex = CortexMemoryEngine(settings=settings, db=db, secrets=secrets)
+        self.polyglot = PolyglotBridge()
         self.permissions = PermissionManager(db=db)
         self.tasks = TaskManager(db=db, secrets=secrets)
         self.gateway = gateway or ModelGateway(
@@ -89,7 +91,7 @@ class Orchestrator:
 
         self.registry = AgentRegistry(db=db)
         self.factory = AgentFactory(
-            registry=self.registry, skills=self.skills, hermes_memory=self.hermes
+            registry=self.registry, skills=self.skills, cortex_memory=self.cortex
         )
         self.bot_factory = TelegramBotFactory(
             settings=settings, secrets=secrets, db=db, orchestrator=self
@@ -106,7 +108,7 @@ class Orchestrator:
             settings=settings,
             db=db,
             discovery=self.discovery,
-            hermes=self.hermes,
+            cortex=self.cortex,
         )
 
         self.tool_registry = self._build_tool_registry()
@@ -117,14 +119,14 @@ class Orchestrator:
             tasks=self.tasks,
             permissions=self.permissions,
             tool_registry=self.tool_registry,
-            hermes_memory=self.hermes,
+            cortex_memory=self.cortex,
         )
         self.agents: dict[str, BaseAgent] = {"manager": self.manager}
         self.collaboration = CollaborationEngine(
             settings=settings,
             db=db,
             registry=self.registry,
-            hermes=self.hermes,
+            cortex=self.cortex,
             invoke_agent_fn=self._invoke_any_agent,
         )
 
@@ -144,7 +146,7 @@ class Orchestrator:
             tasks=self.tasks,
             permissions=self.permissions,
             tool_registry=self.tool_registry,
-            hermes_memory=self.hermes,
+            cortex_memory=self.cortex,
         )
         self.agents[spec.agent_id] = worker
         return worker
@@ -359,7 +361,7 @@ class Orchestrator:
             proj = str(args.get("project_slug") or ctx.project_slug or "").strip()
             agents = self.registry.list_agents(project_slug=slugify(proj) if proj else None)
             tasks = self.tasks.list_tasks(limit=12)
-            proj_md = self.hermes.get_project_memory(proj) if proj else ""
+            proj_md = self.cortex.get_project_memory(proj) if proj else ""
             msgs = self.collaboration.get_messages(project_slug=proj or None, limit=10)
             return json.dumps(
                 {
@@ -383,11 +385,11 @@ class Orchestrator:
                 indent=2,
             )
 
-        async def _hermes_read_handler(args: dict[str, Any], ctx: ExecutionContext) -> str:
+        async def _cortex_read_handler(args: dict[str, Any], ctx: ExecutionContext) -> str:
             query = str(args.get("query", "")).strip()
             proj = args.get("project_slug") or ctx.project_slug
             agent = ctx.call_stack[-1] if ctx.call_stack else None
-            hits = self.hermes.retrieve_relevant_context(
+            hits = self.cortex.retrieve_relevant_context(
                 query=query, project_slug=proj, agent_id=agent, max_chars=3600
             )
             return json.dumps(
@@ -398,22 +400,22 @@ class Orchestrator:
                 indent=2,
             )
 
-        async def _hermes_write_handler(args: dict[str, Any], ctx: ExecutionContext) -> str:
+        async def _cortex_write_handler(args: dict[str, Any], ctx: ExecutionContext) -> str:
             target = str(args.get("target", "core")).lower().strip()
             content = str(args.get("content", "")).strip()
             if target == "user":
-                self.hermes.update_user_profile(content)
+                self.cortex.update_user_profile(content)
                 return "Updated USER.md"
             if target == "preference":
-                self.hermes.set_preference(str(args.get("key", "general")), content)
+                self.cortex.set_preference(str(args.get("key", "general")), content)
                 return "Updated preferences.md"
             if target == "project":
                 slug = str(args.get("project_slug") or ctx.project_slug or "general")
                 sec = str(args.get("section", "Progress Notes"))
-                p = self.hermes.update_project_memory(slug, sec, content)
+                p = self.cortex.update_project_memory(slug, sec, content)
                 return f"Updated project memory: {p.name}"
             if target == "decision":
-                self.hermes.record_decision(
+                self.cortex.record_decision(
                     title=str(args.get("title", "Decision")),
                     decision=content,
                     rationale=str(args.get("rationale", "")),
@@ -422,13 +424,13 @@ class Orchestrator:
                 )
                 return "Recorded decision in decisions.md"
             if target == "knowledge":
-                p = self.hermes.write_knowledge(str(args.get("title", "notes")), content)
+                p = self.cortex.write_knowledge(str(args.get("title", "notes")), content)
                 return f"Saved knowledge file: {p.name}"
-            self.hermes.update_core_memory(content)
+            self.cortex.update_core_memory(content)
             return "Updated MEMORY.md"
 
-        async def _hermes_consolidate_handler(args: dict[str, Any], ctx: ExecutionContext) -> str:
-            return json.dumps(self.hermes.maintain_and_consolidate(), indent=2)
+        async def _cortex_consolidate_handler(args: dict[str, Any], ctx: ExecutionContext) -> str:
+            return json.dumps(self.cortex.maintain_and_consolidate(), indent=2)
 
         async def _discover_free_ai_handler(args: dict[str, Any], ctx: ExecutionContext) -> str:
             res = await self.discovery.run_discovery_cycle()
@@ -553,11 +555,11 @@ class Orchestrator:
             agent = ctx.call_stack[-1] if ctx.call_stack else "manager"
             if category == "preference":
                 self.memory.set_preference(topic, content)
-                self.hermes.set_preference(topic, content)
+                self.cortex.set_preference(topic, content)
                 return f"Stored user preference '{topic}'."
             if category == "project":
                 rec_id = self.memory.add_project_memory("default", topic, content)
-                self.hermes.update_project_memory(ctx.project_slug or "general", topic, content)
+                self.cortex.update_project_memory(ctx.project_slug or "general", topic, content)
                 return f"Stored project memory id={rec_id}."
             if category == "decision":
                 rec_id = self.memory.add_decision(
@@ -567,7 +569,7 @@ class Orchestrator:
                     agent_name=agent,
                     task_id=ctx.task_id,
                 )
-                self.hermes.record_decision(
+                self.cortex.record_decision(
                     title=topic,
                     decision=content,
                     rationale=str(args.get("rationale", "")),
@@ -581,7 +583,7 @@ class Orchestrator:
                 content=content,
                 importance=int(args.get("importance", 5)),
             )
-            self.hermes.append_agent_note(agent, f"{topic}: {content}")
+            self.cortex.append_agent_note(agent, f"{topic}: {content}")
             return f"Stored agent memory id={rec_id}."
 
         async def _mcp_list_handler(args: dict[str, Any], ctx: ExecutionContext) -> str:
@@ -881,7 +883,7 @@ class Orchestrator:
             ToolBinding(
                 definition=ToolDefinition(
                     name="memory_read",
-                    description="Selectively retrieve relevant Hermes Markdown project, decision, and knowledge files.",
+                    description="Selectively retrieve relevant Cortex Markdown project, decision, and knowledge files.",
                     parameters_schema={
                         "type": "object",
                         "properties": {
@@ -891,12 +893,12 @@ class Orchestrator:
                         "required": ["query"],
                     },
                 ),
-                handler=_hermes_read_handler,
+                handler=_cortex_read_handler,
             ),
             ToolBinding(
                 definition=ToolDefinition(
                     name="memory_write",
-                    description="Persist important user info, preferences, project progress, decisions, or knowledge into Hermes Markdown memory.",
+                    description="Persist important user info, preferences, project progress, decisions, or knowledge into Cortex Markdown memory.",
                     parameters_schema={
                         "type": "object",
                         "properties": {
@@ -914,15 +916,15 @@ class Orchestrator:
                         "required": ["target", "content"],
                     },
                 ),
-                handler=_hermes_write_handler,
+                handler=_cortex_write_handler,
             ),
             ToolBinding(
                 definition=ToolDefinition(
                     name="memory_consolidate",
-                    description="Run Hermes memory maintenance (deduplicate, enforce char ceilings, reindex).",
+                    description="Run Cortex memory maintenance (deduplicate, enforce char ceilings, reindex).",
                     parameters_schema={"type": "object", "properties": {}},
                 ),
-                handler=_hermes_consolidate_handler,
+                handler=_cortex_consolidate_handler,
             ),
             ToolBinding(
                 definition=ToolDefinition(
@@ -1316,7 +1318,7 @@ class Orchestrator:
                 external_action_completed=False,
             )
             if res.success:
-                self.hermes.append_agent_note(
+                self.cortex.append_agent_note(
                     target, f"Completed delegated task: {res.summary[:160]}"
                 )
             return res
@@ -1527,7 +1529,7 @@ class Orchestrator:
                 "specialists": specialist_outputs,
                 "meeting_id": meeting_summary.meeting_id if meeting_summary else None,
             }
-            self.hermes.update_project_memory(
+            self.cortex.update_project_memory(
                 proj_slug,
                 "Progress Notes",
                 f"Completed coordinated run with {len(team)} agents; consensus recorded.",

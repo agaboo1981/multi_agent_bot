@@ -7,7 +7,7 @@ import re
 from typing import Any
 
 from multi_agent_system.core.agent_registry import AgentRegistry, AgentSpec, make_agent_id
-from multi_agent_system.memory.hermes_memory import HermesMemoryEngine, slugify
+from multi_agent_system.memory.cortex_memory import CortexMemoryEngine, slugify
 from multi_agent_system.skills.skill_manager import SkillManager
 
 # Least-privilege tool profiles by organisational department
@@ -145,11 +145,11 @@ class AgentFactory:
         self,
         registry: AgentRegistry,
         skills: SkillManager,
-        hermes_memory: HermesMemoryEngine,
+        cortex_memory: CortexMemoryEngine,
     ) -> None:
         self.registry = registry
         self.skills = skills
-        self.hermes = hermes_memory
+        self.cortex = cortex_memory
 
     @staticmethod
     def estimate_complexity(objective: str) -> str:
@@ -258,7 +258,7 @@ class AgentFactory:
             status="active",
         )
         saved = self.registry.create_or_update_agent(spec)
-        self.hermes.append_agent_note(
+        self.cortex.append_agent_note(
             saved.agent_id,
             f"Role initialized: {saved.role} (skills={saved.assigned_skills}) for project `{slug_proj}`.",
         )
@@ -332,7 +332,7 @@ class AgentFactory:
             team.append(spec)
 
         roster_summary = ", ".join(f"{a.role} (`{a.agent_id}`)" for a in team)
-        self.hermes.update_project_memory(
+        self.cortex.update_project_memory(
             proj,
             "Assembled Team",
             f"Objective: {objective[:180]} | Team ({len(team)} specialists): {roster_summary}",

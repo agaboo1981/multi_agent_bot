@@ -1,0 +1,11 @@
+{
+  "name": "cortex-node-worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Zero-dependency Node.js / TypeScript async HTTP & MCP probe worker with SSRF protection.",
+  "scripts": {
+    "health": "node probe_worker.mjs --mode health",
+    "build": "tsc --noEmit"
+  }
+}

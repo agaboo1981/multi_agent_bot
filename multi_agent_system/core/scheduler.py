@@ -11,7 +11,7 @@ from typing import Any, Awaitable, Callable
 from multi_agent_system.config.settings import SystemSettings
 from multi_agent_system.core.ai_discovery import AIDiscoveryService
 from multi_agent_system.memory.database import DatabaseManager
-from multi_agent_system.memory.hermes_memory import HermesMemoryEngine
+from multi_agent_system.memory.cortex_memory import CortexMemoryEngine
 
 logger = logging.getLogger(__name__)
 
@@ -35,13 +35,13 @@ class BackgroundScheduler:
         settings: SystemSettings,
         db: DatabaseManager,
         discovery: AIDiscoveryService,
-        hermes: HermesMemoryEngine,
+        cortex: CortexMemoryEngine,
         notify_callback: Callable[[str], Awaitable[None]] | None = None,
     ) -> None:
         self.settings = settings
         self.db = db
         self.discovery = discovery
-        self.hermes = hermes
+        self.cortex = cortex
         self._notify = notify_callback
         self._task: asyncio.Task[None] | None = None
         self._stop_event = asyncio.Event()
@@ -102,7 +102,7 @@ class BackgroundScheduler:
                 f"web findings: {res['web_findings_count']}"
             )
         elif job_name == "memory_maintenance":
-            stats = self.hermes.maintain_and_consolidate()
+            stats = self.cortex.maintain_and_consolidate()
             summary = f"Consolidated {stats['indexed_files']} Markdown memory files."
         elif job_name == "project_progress_review":
             paused = self.db.fetchall(
