@@ -28,6 +28,9 @@ from multi_agent_system.core.permissions import (
 )
 from multi_agent_system.core.polyglot_bridge import PolyglotBridge
 from multi_agent_system.core.scheduler import BackgroundScheduler
+from multi_agent_system.core.content_studio import ContentStudio
+from multi_agent_system.core.security_audit import SecurityAuditLogger
+from multi_agent_system.core.self_improvement import SelfImprovementEngine
 from multi_agent_system.core.task_manager import TaskManager, TaskRecord, TaskStatus
 from multi_agent_system.execution.python_runner import PythonRunner
 from multi_agent_system.execution.shell_runner import ShellRunner
@@ -65,6 +68,8 @@ class Orchestrator:
         self.memory = SQLiteMemoryManager(db=db, secrets=secrets)
         self.cortex = CortexMemoryEngine(settings=settings, db=db, secrets=secrets)
         self.polyglot = PolyglotBridge()
+        self.secrets.attach_polyglot_bridge(self.polyglot)
+        self.audit = SecurityAuditLogger(db=db, secrets=secrets)
         self.permissions = PermissionManager(db=db)
         self.tasks = TaskManager(db=db, secrets=secrets)
         self.gateway = gateway or ModelGateway(
@@ -110,6 +115,21 @@ class Orchestrator:
             discovery=self.discovery,
             cortex=self.cortex,
         )
+        self.self_improvement = SelfImprovementEngine(
+            db=db,
+            skills=self.skills,
+            python_runner=self.python_runner,
+            permissions=self.permissions,
+            polyglot=self.polyglot,
+            audit=self.audit,
+        )
+        self.content = ContentStudio(
+            settings=settings,
+            db=db,
+            permissions=self.permissions,
+            connectors=self.connectors,
+            audit=self.audit,
+        )
 
         self.tool_registry = self._build_tool_registry()
         self.manager = ManagerAgent(
@@ -120,6 +140,9 @@ class Orchestrator:
             permissions=self.permissions,
             tool_registry=self.tool_registry,
             cortex_memory=self.cortex,
+        )
+        self.self_improvement.load_active_generated_tools(
+            self.tool_registry, self.manager.permitted_tool_names
         )
         self.agents: dict[str, BaseAgent] = {"manager": self.manager}
         self.collaboration = CollaborationEngine(
@@ -689,7 +712,32 @@ class Orchestrator:
             cmd_preview = json.dumps(tool_args, default=str)
             level, reason = PermissionManager.check_command_safety(cmd_preview)
             if level.value == "blocked":
+                self.audit.log_event(
+                    event_type="box_tool_blocked",
+                    actor=agent,
+                    severity="warning",
+                    task_id=ctx.task_id,
+                    details={"tool": tool, "reason": reason},
+                )
                 return f"Box tool call blocked by safety policy: {reason}"
+
+            if self.box.is_high_risk_box_action(tool, tool_args):
+                approved, apr_req = await self.permissions.request_approval(
+                    task_id=ctx.task_id,
+                    agent_name=agent,
+                    operation_type="send_external_message",
+                    description=f"High-risk Simular Box action `{tool}` with args={cmd_preview[:180]}",
+                    payload={"box_tool": tool, "arguments": tool_args},
+                )
+                if not approved:
+                    self.audit.log_event(
+                        event_type="box_action_rejected",
+                        actor=agent,
+                        severity="info",
+                        task_id=ctx.task_id,
+                        details={"tool": tool, "approval_id": apr_req.approval_id},
+                    )
+                    return f"Box action `{tool}` cancelled: owner rejected/expired approval {apr_req.approval_id}."
 
             res = await self.box.invoke_tool(
                 tool_name=tool,
@@ -697,6 +745,9 @@ class Orchestrator:
                 task_id=ctx.task_id,
                 agent_name=agent,
             )
+            for img_path in res.get("image_paths", []) or []:
+                if img_path not in ctx.artifacts:
+                    ctx.artifacts.append(img_path)
             t_rec = self.tasks.get_task(ctx.task_id)
             self.tasks.save_checkpoint(
                 task_id=ctx.task_id,
@@ -710,7 +761,60 @@ class Orchestrator:
                 f"box:{tool}", res.get("output", "")
             )
             return json.dumps(
-                {"tool": tool, "is_error": res["is_error"], "output": wrapped},
+                {
+                    "tool": tool,
+                    "is_error": res["is_error"],
+                    "image_paths": res.get("image_paths", []),
+                    "output": wrapped,
+                },
+                indent=2,
+            )
+
+        async def _propose_new_skill_handler(args: dict[str, Any], ctx: ExecutionContext) -> str:
+            ok, msg = self.self_improvement.propose_and_install_skill(
+                name=str(args.get("name", "")),
+                markdown_content=str(args.get("markdown_content", "")),
+                created_by=ctx.call_stack[-1] if ctx.call_stack else "manager",
+            )
+            return msg if ok else f"REJECTED: {msg}"
+
+        async def _propose_python_tool_handler(args: dict[str, Any], ctx: ExecutionContext) -> str:
+            res = await self.self_improvement.propose_python_tool(
+                name=str(args.get("name", "")),
+                description=str(args.get("description", "")),
+                parameters_schema=args.get("parameters_schema") or {"type": "object", "properties": {}},
+                code=str(args.get("code", "")),
+                test_code=str(args.get("test_code", "")),
+                created_by=ctx.call_stack[-1] if ctx.call_stack else "manager",
+            )
+            return json.dumps(res, indent=2)
+
+        async def _create_content_draft_handler(args: dict[str, Any], ctx: ExecutionContext) -> str:
+            draft = self.content.create_draft(
+                platform=str(args.get("platform", "x")),
+                title=str(args.get("title", "Untitled Draft")),
+                body=str(args.get("body", "")),
+                media_paths=list(args.get("media_paths") or []),
+                connector_name=str(args.get("connector_name", "")),
+                scheduled_for=args.get("scheduled_for"),
+            )
+            return json.dumps(draft, indent=2)
+
+        async def _render_visual_chart_handler(args: dict[str, Any], ctx: ExecutionContext) -> str:
+            title = str(args.get("title", "Chart"))
+            raw_data = args.get("data") or {}
+            clean_data = {str(k): float(v) for k, v in raw_data.items()}
+            path = self.content.render_bar_chart(title=title, data=clean_data)
+            ctx.artifacts.append(str(path))
+            return json.dumps({"chart_path": str(path)}, indent=2)
+
+        async def _queue_content_handler(args: dict[str, Any], ctx: ExecutionContext) -> str:
+            req = self.content.queue_for_approval(
+                draft_id=str(args.get("draft_id", "")),
+                connector_name=str(args.get("connector_name", "")),
+            )
+            return json.dumps(
+                {"approval_id": req.approval_id, "status": req.status, "description": req.description},
                 indent=2,
             )
 
@@ -1193,6 +1297,87 @@ class Orchestrator:
                     },
                 ),
                 handler=_box_tool_handler,
+            ),
+            ToolBinding(
+                definition=ToolDefinition(
+                    name="propose_new_skill",
+                    description="Author and validate a new SKILL.md skill (Tier-1: injection-scanned and installed immediately).",
+                    parameters_schema={
+                        "type": "object",
+                        "properties": {
+                            "name": {"type": "string"},
+                            "markdown_content": {"type": "string"},
+                        },
+                        "required": ["name", "markdown_content"],
+                    },
+                ),
+                handler=_propose_new_skill_handler,
+            ),
+            ToolBinding(
+                definition=ToolDefinition(
+                    name="propose_python_tool",
+                    description="Propose a new Python tool `def run(args: dict)` with test_code; runs AST safety scan + sandbox test and stages owner /approve.",
+                    parameters_schema={
+                        "type": "object",
+                        "properties": {
+                            "name": {"type": "string"},
+                            "description": {"type": "string"},
+                            "parameters_schema": {"type": "object"},
+                            "code": {"type": "string"},
+                            "test_code": {"type": "string"},
+                        },
+                        "required": ["name", "description", "code", "test_code"],
+                    },
+                ),
+                handler=_propose_python_tool_handler,
+            ),
+            ToolBinding(
+                definition=ToolDefinition(
+                    name="create_content_draft",
+                    description="Create a structured content draft (X, LinkedIn, YouTube, blog) saved in content_queue.",
+                    parameters_schema={
+                        "type": "object",
+                        "properties": {
+                            "platform": {"type": "string"},
+                            "title": {"type": "string"},
+                            "body": {"type": "string"},
+                            "media_paths": {"type": "array", "items": {"type": "string"}},
+                            "connector_name": {"type": "string"},
+                        },
+                        "required": ["platform", "title", "body"],
+                    },
+                ),
+                handler=_create_content_draft_handler,
+            ),
+            ToolBinding(
+                definition=ToolDefinition(
+                    name="render_visual_chart",
+                    description="Render a visual PNG bar chart saved to Drive generated/ and attached to artifacts.",
+                    parameters_schema={
+                        "type": "object",
+                        "properties": {
+                            "title": {"type": "string"},
+                            "data": {"type": "object"},
+                        },
+                        "required": ["title", "data"],
+                    },
+                ),
+                handler=_render_visual_chart_handler,
+            ),
+            ToolBinding(
+                definition=ToolDefinition(
+                    name="queue_content_for_publish",
+                    description="Submit a content draft for explicit owner /approve before connector publish or export.",
+                    parameters_schema={
+                        "type": "object",
+                        "properties": {
+                            "draft_id": {"type": "string"},
+                            "connector_name": {"type": "string"},
+                        },
+                        "required": ["draft_id"],
+                    },
+                ),
+                handler=_queue_content_handler,
             ),
             ToolBinding(
                 definition=ToolDefinition(

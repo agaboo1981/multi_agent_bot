@@ -11,9 +11,12 @@ Supports:
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import logging
+import re
 import time
+import uuid
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -331,6 +334,65 @@ class BoxMCPIntegration:
                 self._lock_owner_agent = None
                 self._box_lock.release()
 
+    @staticmethod
+    def is_high_risk_box_action(tool_name: str, arguments: dict[str, Any] | None = None) -> bool:
+        """Detect Box actions that submit forms, send messages, pay/checkout, or enter credentials."""
+        tname = (tool_name or "").lower()
+        args_blob = json.dumps(arguments or {}, default=str).lower()
+        high_risk_verbs = (
+            "submit",
+            "checkout",
+            "purchase",
+            "pay",
+            "buy",
+            "delete",
+            "remove",
+            "send",
+            "publish",
+            "post",
+            "login",
+            "signin",
+            "sign_in",
+            "transfer",
+        )
+        if any(v in tname for v in high_risk_verbs):
+            return True
+        if any(v in args_blob for v in ("password", "credit_card", "cvv", "submit", "confirm purchase", "checkout")):
+            return True
+        return False
+
+    @staticmethod
+    def extract_and_save_images(
+        tool_result: dict[str, Any],
+        output_dir: Path,
+        prefix: str = "box_shot",
+    ) -> list[Path]:
+        """Extract base64 PNG/JPEG image payloads returned by Box MCP and persist them to Drive."""
+        output_dir.mkdir(parents=True, exist_ok=True)
+        saved: list[Path] = []
+        raw_images = list(tool_result.get("images") or [])
+        text_out = str(tool_result.get("output") or "")
+        for m in re.finditer(r"data:(image/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=]+)", text_out):
+            raw_images.append({"mime": m.group(1), "data": m.group(2)})
+
+        for idx, img in enumerate(raw_images[:5], start=1):
+            b64_data = str(img.get("data") or "").strip()
+            if not b64_data:
+                continue
+            mime = str(img.get("mime") or "image/png").lower()
+            ext = "jpg" if "jpeg" in mime or "jpg" in mime else "png"
+            try:
+                raw_bytes = base64.b64decode(b64_data, validate=False)
+                if not raw_bytes:
+                    continue
+                fname = f"{prefix}_{uuid.uuid4().hex[:8]}_{idx}.{ext}"
+                out_path = output_dir / fname
+                out_path.write_bytes(raw_bytes)
+                saved.append(out_path)
+            except Exception as exc:
+                logger.warning("Failed decoding Box image payload: %s", exc)
+        return saved
+
     async def invoke_tool(
         self,
         tool_name: str,
@@ -345,9 +407,15 @@ class BoxMCPIntegration:
                 raise RuntimeError(f"Simular Box is unavailable: {msg}")
 
         async with self.acquire_computer_lock(task_id=task_id, agent_name=agent_name):
-            return await self.mcp_manager.call_tool(
+            result = await self.mcp_manager.call_tool(
                 server_name=BOX_SERVER_NAME,
                 tool_name=tool_name,
                 arguments=arguments,
                 reconnect_on_error=True,
             )
+            saved_imgs = self.extract_and_save_images(
+                result, output_dir=self.settings.generated_dir, prefix=f"box_{tool_name}"
+            )
+            if saved_imgs:
+                result["image_paths"] = [str(p) for p in saved_imgs]
+            return result

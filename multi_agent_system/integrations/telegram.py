@@ -78,6 +78,15 @@ class TelegramControlCentre:
             user_id,
             getattr(user, "username", None),
         )
+        try:
+            self.orchestrator.audit.log_event(
+                event_type="unauthorized_telegram_access",
+                actor=str(user_id or "unknown"),
+                severity="warning",
+                details={"username": getattr(user, "username", None)},
+            )
+        except Exception:
+            pass
         msg = "⛔ Access Denied. This Personal Multi-Agent AI OS is locked to its configured owner."
         if update.effective_message:
             await update.effective_message.reply_text(msg)
@@ -241,6 +250,8 @@ class TelegramControlCentre:
             "/bots `[list|create|register|stop|forward]` — Sub-bot factory & alerting\n"
             "/discover `[status]` — Run or inspect Free AI API Discovery & Testing\n"
             "/autonomy `[status|enable|disable|run]` — Inspect or control background jobs\n"
+            "/audit `[verify|recent [N]|watchdog]` — Tamper-evident security audit & budget watchdog\n"
+            "/content `[list|draft|chart|queue]` — Content, charts & approval-gated social studio\n"
             "/mcp `[list|search|add|connect|remove|tools|auth]` — Universal MCP Hub\n"
             "/connectors `[list|add|auth|call]` — Direct REST & Webhook Connectors\n"
             "/memory `<search|list|delete|update|cortex>` — Inspect SQLite & Cortex Markdown memory\n"
@@ -442,13 +453,17 @@ class TelegramControlCentre:
         else:
             await self._send_safe_text(reply_target, body_md)
 
-        # Automatically return generated documents back through Telegram
+        # Automatically return generated images/documents back through Telegram
         for artifact_path in result.artifacts:
             p = Path(artifact_path)
             if p.exists() and p.is_file():
                 try:
+                    is_img = p.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}
                     with p.open("rb") as f:
-                        await reply_target.reply_document(document=f, filename=p.name)
+                        if is_img and hasattr(reply_target, "reply_photo"):
+                            await reply_target.reply_photo(photo=f, caption=f"🖼️ `{p.name}`")
+                        else:
+                            await reply_target.reply_document(document=f, filename=p.name)
                 except Exception as exc:
                     logger.warning("Failed sending artifact %s: %s", p, exc)
 
@@ -736,9 +751,20 @@ class TelegramControlCentre:
             )
 
     async def _apply_approval_side_effects(self, req: Any, approved: bool) -> str:
-        """Apply post-approval side effects such as activating discovered external AI providers."""
+        """Apply post-approval side effects such as AI providers, custom tools, and content publishing."""
         if not req:
             return ""
+        try:
+            self.orchestrator.audit.log_event(
+                event_type="approval_resolved",
+                actor="owner",
+                severity="info",
+                task_id=req.task_id,
+                details={"approval_id": req.approval_id, "approved": approved, "op": req.operation_type},
+            )
+        except Exception:
+            pass
+
         if req.task_id == "ai_discovery" and isinstance(req.payload, dict):
             prov = str(req.payload.get("provider", "")).strip()
             model_id = str(req.payload.get("model_id", "")).strip()
@@ -778,6 +804,29 @@ class TelegramControlCentre:
                     (cand_id,),
                 )
                 return "\nMarked discovered provider candidate as rejected."
+
+        if req.task_id == "self_improvement" and isinstance(req.payload, dict):
+            tool_id = str(req.payload.get("tool_id", "")).strip()
+            if approved and tool_id:
+                ok, msg = self.orchestrator.self_improvement.activate_approved_tool(
+                    tool_id,
+                    self.orchestrator.tool_registry,
+                    self.orchestrator.manager.permitted_tool_names,
+                )
+                return f"\n🛠️ {msg}" if ok else f"\n⚠️ Activation failed: {msg}"
+            elif not approved and tool_id:
+                self.orchestrator.self_improvement.reject_tool(tool_id)
+                return f"\nMarked proposed tool `{tool_id}` as rejected."
+
+        if req.task_id == "content_publish" and isinstance(req.payload, dict):
+            draft_id = str(req.payload.get("draft_id", "")).strip()
+            if approved and draft_id:
+                ok, msg = await self.orchestrator.content.publish_approved_draft(draft_id)
+                return f"\n📣 {msg}" if ok else f"\n⚠️ Publish failed: {msg}"
+            elif not approved and draft_id:
+                self.orchestrator.content.reject_draft(draft_id)
+                return f"\nMarked content draft `{draft_id}` as rejected."
+
         return ""
 
     async def handle_approve(
@@ -892,10 +941,13 @@ class TelegramControlCentre:
         from multi_agent_system.core import collaboration as _col_mod
         from multi_agent_system.core import model_gateway as _gw_mod
         from multi_agent_system.core import model_router as _mr_mod
+        from multi_agent_system.core import content_studio as _cs_mod
         from multi_agent_system.core import orchestrator as _orch_mod
         from multi_agent_system.core import permissions as _perm_mod
         from multi_agent_system.core import polyglot_bridge as _poly_mod
         from multi_agent_system.core import scheduler as _sched_mod
+        from multi_agent_system.core import security_audit as _aud_mod
+        from multi_agent_system.core import self_improvement as _si_mod
         from multi_agent_system.core import task_manager as _tm_mod
         from multi_agent_system.core.updater import hot_reload_modules
         from multi_agent_system.files import file_manager as _fm_mod
@@ -922,6 +974,10 @@ class TelegramControlCentre:
         orch.skills.__class__ = _sm_mod.SkillManager
         orch.cortex.__class__ = _cm_mod.CortexMemoryEngine
         orch.polyglot.__class__ = _poly_mod.PolyglotBridge
+        orch.audit.__class__ = _aud_mod.SecurityAuditLogger
+        orch.self_improvement.__class__ = _si_mod.SelfImprovementEngine
+        orch.content.__class__ = _cs_mod.ContentStudio
+        orch.secrets.attach_polyglot_bridge(orch.polyglot)
         orch.registry.__class__ = _ar_mod.AgentRegistry
         orch.factory.__class__ = _af_mod.AgentFactory
         orch.collaboration.__class__ = _col_mod.CollaborationEngine
@@ -1306,9 +1362,8 @@ class TelegramControlCentre:
         task = self.orchestrator.tasks.create_task(
             user_instruction=f"Meeting: {topic}",
             assigned_agent="manager",
-            user_id=update.effective_user.id if update.effective_user else None,
         )
-        self.orchestrator.tasks.update_status(task.task_id, TaskStatus.RUNNING, progress_pct=15)
+        self.orchestrator.tasks.update_status(task.task_id, TaskStatus.RUNNING)
         bubble = self._create_thought_bubble(
             update.effective_message, initial_label=f"Convening meeting ({len(participants)} specialists)..."
         )
@@ -1330,8 +1385,7 @@ class TelegramControlCentre:
             self.orchestrator.tasks.update_status(
                 task.task_id,
                 TaskStatus.COMPLETED,
-                progress_pct=100,
-                result_summary=summary.consensus[:1000],
+                results={"meeting_id": summary.meeting_id, "summary": summary.consensus[:1000]},
             )
             minority_txt = (
                 "\n".join(f"- {m}" for m in summary.minority_opinions)
@@ -1347,7 +1401,7 @@ class TelegramControlCentre:
             )
             await bubble.finish(text)
         except Exception as exc:
-            self.orchestrator.tasks.update_status(task.task_id, TaskStatus.FAILED, error_message=str(exc))
+            self.orchestrator.tasks.update_status(task.task_id, TaskStatus.FAILED, error=str(exc))
             await bubble.finish(f"❌ Meeting failed: {exc}")
 
     async def handle_bots(
@@ -1481,6 +1535,121 @@ class TelegramControlCentre:
             await self._send_safe_text(
                 update.effective_message,
                 "Usage: `/autonomy [status | enable <job> | disable <job> | run <job>]`",
+            )
+
+    async def handle_audit(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        if not await self._guard_owner(update):
+            return
+        args = context.args or []
+        sub = args[0].lower() if args else "watchdog"
+        audit = self.orchestrator.audit
+
+        if sub == "verify":
+            ok, cnt, msg = audit.verify_chain()
+            await self._send_safe_text(
+                update.effective_message,
+                f"{'🔒 ✅' if ok else '🚨 ❌'} **Audit Hash-Chain Verification ({cnt} entries):**\n{msg}",
+            )
+        elif sub == "recent":
+            lim = int(args[1]) if len(args) > 1 and args[1].isdigit() else 12
+            rows = audit.list_recent(limit=min(lim, 30))
+            lines = [
+                f"• `#{r['id']}` [{r['severity'].upper()}] `{r['event_type']}` by `{r['actor']}` ({r['created_at'][:19]})"
+                for r in rows
+            ] or ["(no security audit entries yet)"]
+            await self._send_safe_text(
+                update.effective_message, "🛡️ **Recent Security Audit Events:**\n" + "\n".join(lines)
+            )
+        else:
+            wd = audit.run_watchdog_check(
+                gateway=self.orchestrator.gateway,
+                permissions=self.orchestrator.permissions,
+            )
+            alerts = "\n".join(f"⚠️ {a}" for a in wd["alerts"]) if wd["alerts"] else "✅ None"
+            await self._send_safe_text(
+                update.effective_message,
+                f"🛡️ **Security & Production Watchdog**\n"
+                f"• Status: {'🟢 HEALTHY' if wd['healthy'] else '🔴 ALERTS ACTIVE'}\n"
+                f"• Audit Chain: {'✅ Intact' if wd['chain_ok'] else '❌ BROKEN'} ({wd['audit_entries']} entries)\n"
+                f"• Daily Token Spend: `{wd['daily_tokens']} / {wd['daily_token_cap']}`\n"
+                f"• Pending Approvals: {wd['pending_approvals']}\n"
+                f"• Alerts:\n{alerts}",
+            )
+
+    async def handle_content(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        if not await self._guard_owner(update):
+            return
+        args = context.args or []
+        sub = args[0].lower() if args else "list"
+        cs = self.orchestrator.content
+
+        if sub == "list":
+            drafts = cs.list_drafts(limit=12)
+            lines = [
+                f"• `{d['draft_id']}` [`{d['platform']}`] [{d['status']}] — {d['title'][:60]}"
+                for d in drafts
+            ] or ["(no content drafts yet)"]
+            await self._send_safe_text(
+                update.effective_message,
+                "🎬 **Content & Social Studio Queue:**\n"
+                + "\n".join(lines)
+                + "\n\nCommands: `/content list`, `/content draft <platform> <title> | <body>`, "
+                "`/content chart <title> <k=v,k2=v2>`, `/content queue <draft_id> [connector]`",
+            )
+        elif sub == "draft" and len(args) >= 3:
+            platform = args[1]
+            rest = " ".join(args[2:])
+            title, _, body = rest.partition("|")
+            if not body:
+                title, body = platform.upper() + " Post", rest
+            rec = cs.create_draft(platform=platform, title=title.strip(), body=body.strip())
+            await self._send_safe_text(
+                update.effective_message,
+                f"📝 Saved draft `{rec['draft_id']}` for `{rec['platform']}`.\n"
+                f"Submit for approval with `/content queue {rec['draft_id']}`.",
+            )
+        elif sub == "chart" and len(args) >= 3:
+            title = args[1]
+            pairs_raw = " ".join(args[2:])
+            data: dict[str, float] = {}
+            for part in pairs_raw.split(","):
+                if "=" in part:
+                    k, _, v = part.partition("=")
+                    try:
+                        data[k.strip()] = float(v.strip())
+                    except ValueError:
+                        pass
+            if not data:
+                await self._send_safe_text(
+                    update.effective_message, "Provide key=value pairs, e.g. `/content chart Revenue Q1=10,Q2=22,Q3=35`."
+                )
+                return
+            chart_path = cs.render_bar_chart(title=title, data=data)
+            with chart_path.open("rb") as f:
+                if hasattr(update.effective_message, "reply_photo"):
+                    await update.effective_message.reply_photo(photo=f, caption=f"📊 {title}")
+                else:
+                    await update.effective_message.reply_document(document=f, filename=chart_path.name)
+        elif sub == "queue" and len(args) >= 2:
+            draft_id = args[1]
+            connector_name = args[2] if len(args) >= 3 else ""
+            try:
+                req = cs.queue_for_approval(draft_id=draft_id, connector_name=connector_name)
+                await self._send_safe_text(
+                    update.effective_message,
+                    f"⏳ Queued `{draft_id}` for owner approval (`{req.approval_id}`).\n"
+                    f"Use `/approve {req.approval_id}` to publish or export.",
+                )
+            except Exception as exc:
+                await self._send_safe_text(update.effective_message, f"❌ Failed: {exc}")
+        else:
+            await self._send_safe_text(
+                update.effective_message,
+                "Usage: `/content [list | draft <platform> <title> | <body> | chart <title> <k=v,...> | queue <draft_id> [connector]]`",
             )
 
     async def handle_document(
@@ -1621,6 +1790,8 @@ class TelegramControlCentre:
         app.add_handler(CommandHandler("bots", self.handle_bots))
         app.add_handler(CommandHandler("discover", self.handle_discover))
         app.add_handler(CommandHandler("autonomy", self.handle_autonomy))
+        app.add_handler(CommandHandler("audit", self.handle_audit))
+        app.add_handler(CommandHandler("content", self.handle_content))
         app.add_handler(CommandHandler("mcp", self.handle_mcp))
         app.add_handler(CommandHandler("connectors", self.handle_connectors))
         app.add_handler(CommandHandler("memory", self.handle_memory))

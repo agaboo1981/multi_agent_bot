@@ -388,6 +388,49 @@ class DatabaseManager:
                 updated_at TEXT NOT NULL
             );
             """,
+            """
+            CREATE TABLE IF NOT EXISTS security_audit_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                event_type TEXT NOT NULL,
+                actor TEXT NOT NULL,
+                severity TEXT NOT NULL,
+                task_id TEXT,
+                details_json TEXT NOT NULL,
+                prev_hash TEXT NOT NULL,
+                entry_hash TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS generated_tools (
+                tool_id TEXT PRIMARY KEY,
+                name TEXT NOT NULL UNIQUE,
+                description TEXT NOT NULL,
+                parameters_schema_json TEXT NOT NULL,
+                code TEXT NOT NULL,
+                test_code TEXT NOT NULL,
+                created_by TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending_approval',
+                approval_id TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS content_queue (
+                draft_id TEXT PRIMARY KEY,
+                platform TEXT NOT NULL,
+                title TEXT NOT NULL,
+                body TEXT NOT NULL,
+                media_paths_json TEXT NOT NULL DEFAULT '[]',
+                connector_name TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'draft',
+                approval_id TEXT,
+                scheduled_for TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            """,
         ]
         with self.transaction() as conn:
             for stmt in ddl_statements:

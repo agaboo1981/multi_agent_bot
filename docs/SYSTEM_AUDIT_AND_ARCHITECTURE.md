@@ -69,3 +69,16 @@ User (Telegram Main Bot / Sub-Bots)
 
 7. **Telegram Bot Factory (`integrations/bot_factory.py`):**
    - Guides `@BotFather` creation (`/bots create <role>`), deletes sensitive token messages immediately on `/bots register`, stores encrypted tokens in SQLite vault (`secrets.py`), runs sub-bot polling loops tied to `Orchestrator`, and supports discovery forwarding toggles.
+
+8. **Security Audit Chain & Budget Watchdog (`core/security_audit.py`):**
+   - SHA-256 hash-chained `security_audit_log` table verifying integrity across reboots (`/audit verify`, `/audit recent`, `/audit watchdog`), project/daily token budget monitoring, and Rust `cortex_guard` hot-path acceleration inside `SecretManager.redact()`.
+
+9. **Tiered Self-Improvement Engine (`core/self_improvement.py`):**
+   - **Tier 1 (`propose_new_skill`):** Validates prompt-injection safety and installs `SKILL.md` skills dynamically.
+   - **Tier 2 (`propose_python_tool`):** Scans Python AST against banned imports/calls/dunders, executes inline unit tests in `PythonRunner` sandbox, and stages owner `/approve` before binding into `tool_registry` (`generated_tools`).
+
+10. **Simular Box Visual Delivery & Pre-Submit Approval Gates (`integrations/box_mcp.py`):**
+    - Extracts base64 screenshot PNG/JPEG payloads returned from Box MCP into `generated_dir` and delivers them directly via Telegram `reply_photo`; pauses high-risk form/checkout/publish Box actions behind explicit owner `/approve`.
+
+11. **Content, Media & Social Studio (`core/content_studio.py`):**
+    - Manages platform drafts (`content_queue`), renders visual PNG bar charts (`render_bar_chart`), and queues posts for `/approve` before connector publishing or formatted export (`/content`).

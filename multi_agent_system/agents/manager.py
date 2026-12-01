@@ -34,6 +34,11 @@ class ManagerAgent(BaseAgent):
         "connector_list",
         "connector_call",
         "discover_free_ai_providers",
+        "propose_new_skill",
+        "propose_python_tool",
+        "create_content_draft",
+        "render_visual_chart",
+        "queue_content_for_publish",
         "request_approval",
     }
     base_system_prompt = """You are the CENTRAL MANAGER AGENT of an autonomous multi-agent AI organisation.

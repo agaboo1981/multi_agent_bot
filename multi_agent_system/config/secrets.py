@@ -110,9 +110,14 @@ class SecretManager:
     def __init__(self, extra_keys: Iterable[str] = (), load_env_file: bool = True) -> None:
         self._secrets: dict[str, str] = {}
         self._protected_values: set[str] = set()
+        self._polyglot: Any = None
         if load_env_file:
             _try_load_dotenv()
         self.load_secrets(list(SECRET_ENV_KEYS) + list(extra_keys))
+
+    def attach_polyglot_bridge(self, bridge: Any) -> None:
+        """Attach PolyglotBridge so SecretManager.redact() can use Rust cortex_guard."""
+        self._polyglot = bridge
 
     def load_secrets(self, keys: Iterable[str]) -> None:
         """Load secret keys from Colab userdata first, then environment variables."""
@@ -161,6 +166,18 @@ class SecretManager:
         if not text:
             return text
         redacted = text
+        if self._polyglot is not None and getattr(self._polyglot, "rust_available", lambda: False)():
+            redacted, _, _ = self._polyglot.redact_secrets(
+                redacted, extra_secrets=list(self._protected_values)
+            )
+            # Also catch provider-specific short prefixes (ci_, cb_) after Rust pass
+            for pattern in CREDENTIAL_REGEXES:
+                if pattern.groups:
+                    redacted = pattern.sub(r"\1[REDACTED_SECRET]", redacted)
+                else:
+                    redacted = pattern.sub("[REDACTED_SECRET]", redacted)
+            return redacted
+
         # Longest values first so substrings do not leave partial leaks
         for secret_val in sorted(self._protected_values, key=len, reverse=True):
             if secret_val in redacted:

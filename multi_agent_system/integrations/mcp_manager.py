@@ -325,14 +325,17 @@ class MCPManager:
             result = await state.session.call_tool(tool_name, arguments or {})
 
         content_blocks: list[str] = []
+        images: list[dict[str, str]] = []
         for item in getattr(result, "content", []) or []:
             text = getattr(item, "text", None)
             if text is not None:
                 content_blocks.append(text)
             elif getattr(item, "type", None) == "image":
-                mime = getattr(item, "mimeType", "image/png")
-                data_len = len(getattr(item, "data", "") or "")
-                content_blocks.append(f"[image:{mime}, base64_bytes={data_len}]")
+                mime = getattr(item, "mimeType", "image/png") or "image/png"
+                raw_data = getattr(item, "data", "") or ""
+                if raw_data:
+                    images.append({"mime": mime, "data": raw_data})
+                content_blocks.append(f"[image:{mime}, base64_bytes={len(raw_data)}]")
             else:
                 content_blocks.append(str(item))
 
@@ -341,6 +344,7 @@ class MCPManager:
             "tool": tool_name,
             "is_error": bool(getattr(result, "isError", False)),
             "output": "\n".join(content_blocks),
+            "images": images,
         }
 
     def list_server_statuses(self) -> list[dict[str, Any]]:
