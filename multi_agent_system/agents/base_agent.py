@@ -8,7 +8,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
 
-from multi_agent_system.core.model_gateway import ModelGateway
+from multi_agent_system.core.model_gateway import BudgetExceededError, ModelGateway
 from multi_agent_system.core.permissions import PermissionManager
 from multi_agent_system.core.task_manager import TaskManager
 from multi_agent_system.memory.cortex_memory import CortexMemoryEngine
@@ -223,13 +223,47 @@ class BaseAgent:
                 if self.tasks.is_cancelled(ctx.task_id):
                     raise asyncio.CancelledError(f"Task {ctx.task_id} cancelled.")
 
-                response = await self.gateway.generate_for_agent(
-                    agent_name=self.name,
-                    messages=messages,
-                    system_prompt=system_prompt,
-                    tools=tools or None,
-                    task_id=ctx.task_id,
-                )
+                # Keep older tool outputs compact to prevent context-window token explosion
+                tool_indices = [idx for idx, m in enumerate(messages) if m.role == "tool"]
+                for older_idx in tool_indices[:-2]:
+                    old_txt = messages[older_idx].content or ""
+                    if len(old_txt) > 1200:
+                        messages[older_idx].content = old_txt[:1200] + "\n... [compacted]"
+
+                try:
+                    response = await self.gateway.generate_for_agent(
+                        agent_name=self.name,
+                        messages=messages,
+                        system_prompt=system_prompt,
+                        tools=tools or None,
+                        task_id=ctx.task_id,
+                    )
+                except BudgetExceededError as bexc:
+                    fallback_notices.append(f"⚠️ Token budget cap reached ({bexc}); synthesizing collected work cleanly.")
+                    messages.append(
+                        LLMMessage(
+                            role="user",
+                            content=(
+                                "Token budget reached. Immediately synthesize your complete final answer "
+                                "using all collected observations so far without calling further tools."
+                            ),
+                        )
+                    )
+                    final_resp = await self.gateway.generate_for_agent(
+                        agent_name=self.name,
+                        messages=messages,
+                        system_prompt=system_prompt,
+                        tools=None,
+                        task_id=ctx.task_id,
+                        bypass_budget=True,
+                    )
+                    cumulative_usage = cumulative_usage + final_resp.usage
+                    self.tasks.record_token_usage(
+                        ctx.task_id, self.name, final_resp.usage.total_tokens
+                    )
+                    final_text = final_resp.content.strip()
+                    break
+
                 cumulative_usage = cumulative_usage + response.usage
                 self.tasks.record_token_usage(
                     ctx.task_id, self.name, response.usage.total_tokens
@@ -282,6 +316,9 @@ class BaseAgent:
                         except Exception as exc:
                             tool_output = f"ERROR executing '{tc.name}': {exc}"
 
+                    if len(tool_output) > 4500:
+                        tool_output = tool_output[:4500] + "\n... [truncated for token efficiency]"
+
                     messages.append(
                         LLMMessage(
                             role="tool",
@@ -307,6 +344,7 @@ class BaseAgent:
                     system_prompt=system_prompt,
                     tools=None,
                     task_id=ctx.task_id,
+                    bypass_budget=True,
                 )
                 cumulative_usage = cumulative_usage + final_resp.usage
                 final_text = final_resp.content.strip()

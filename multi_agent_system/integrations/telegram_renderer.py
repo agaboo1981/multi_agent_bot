@@ -71,6 +71,51 @@ def markdown_to_telegram_html(text: str) -> str:
 
     working = re.sub(r"\[([^\]]+)\]\(([^)\s]+)\)", _link_repl, working)
 
+    # 3b. Extract Markdown pipe tables (| col | col |) into crisp aligned <pre> blocks
+    def _format_table_block(table_lines: list[str]) -> str:
+        parsed_rows: list[list[str]] = []
+        for raw_ln in table_lines:
+            cells = [c.strip() for c in raw_ln.strip().strip("|").split("|")]
+            if all(re.match(r"^:?-{2,}:?$", c) or not c for c in cells):
+                continue
+            parsed_rows.append(cells)
+        if not parsed_rows:
+            return "\n".join(table_lines)
+        col_count = max(len(r) for r in parsed_rows)
+        widths = [0] * col_count
+        for row in parsed_rows:
+            for idx, cell in enumerate(row):
+                widths[idx] = min(28, max(widths[idx], len(cell)))
+        formatted: list[str] = []
+        for r_idx, row in enumerate(parsed_rows):
+            padded = [
+                html.escape((row[i] if i < len(row) else "")[:28]).ljust(widths[i])
+                for i in range(col_count)
+            ]
+            formatted.append(" | ".join(padded))
+            if r_idx == 0 and len(parsed_rows) > 1:
+                formatted.append("-+-".join("-" * w for w in widths))
+        return _store_placeholder("<pre>" + "\n".join(formatted) + "</pre>")
+
+    raw_lines = working.splitlines()
+    table_processed: list[str] = []
+    tbl_buf: list[str] = []
+    for ln in raw_lines:
+        if ln.strip().startswith("|") and "|" in ln.strip()[1:]:
+            tbl_buf.append(ln)
+        else:
+            if len(tbl_buf) >= 2:
+                table_processed.append(_format_table_block(tbl_buf))
+            elif tbl_buf:
+                table_processed.extend(tbl_buf)
+            tbl_buf.clear()
+            table_processed.append(ln)
+    if len(tbl_buf) >= 2:
+        table_processed.append(_format_table_block(tbl_buf))
+    elif tbl_buf:
+        table_processed.extend(tbl_buf)
+    working = "\n".join(table_processed)
+
     # 4. Escape remaining HTML characters safely
     working = html.escape(working, quote=False)
 
@@ -173,6 +218,13 @@ def strip_markdown_fallback(text: str) -> str:
     cleaned = re.sub(r"\*\*(.+?)\*\*", r"\1", cleaned)
     cleaned = re.sub(r"__(.+?)__", r"\1", cleaned)
     return cleaned
+
+
+def format_token_count(tokens: int) -> str:
+    """Format token count concisely for UI footers (e.g. 12450 -> '12.5k')."""
+    if tokens >= 1000:
+        return f"{tokens / 1000.0:.1f}k"
+    return str(max(0, int(tokens)))
 
 
 def split_text_chunks(text: str, chunk_size: int = TELEGRAM_MAX_MESSAGE_LEN) -> list[str]:

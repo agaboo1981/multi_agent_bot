@@ -249,3 +249,137 @@ async def test_pillar4_content_studio_charts_and_approval_publish(tmp_path: Path
         assert len(rows) == 1 and rows[0]["draft_id"] == draft["draft_id"]
     finally:
         db.close()
+
+
+@pytest.mark.asyncio
+async def test_budget_graceful_synthesis_and_tool_truncation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from multi_agent_system.core.model_gateway import ModelGateway
+    from multi_agent_system.integrations.telegram_renderer import format_token_count
+    from multi_agent_system.providers.base import BaseProvider, LLMMessage, LLMResponse, ToolCall
+
+    settings, secrets, db = _make_env(tmp_path, monkeypatch)
+    try:
+        # Verify default raised & legacy config auto-migrated
+        assert settings.default_task_token_budget >= 250000
+        settings.default_task_token_budget = 40000
+        settings.save_runtime_config()
+        migrated = SystemSettings.load_or_create(base_data_dir=tmp_path, secrets=secrets)
+        assert migrated.default_task_token_budget == 250000
+
+        # Force low budget on a task and verify BaseAgent synthesizes cleanly instead of crashing
+        migrated.default_task_token_budget = 50
+        seen_msgs: list[list[LLMMessage]] = []
+
+        class _BudgetMockProvider(BaseProvider):
+            name = "caffeine"
+
+            def is_configured(self) -> bool:
+                return True
+
+            async def validate_connection(self) -> tuple[bool, str]:
+                return True, "ok"
+
+            async def list_models(self) -> list[str]:
+                return ["router"]
+
+            async def generate(
+                self,
+                messages: list[LLMMessage],
+                model: str,
+                system_prompt: str = "",
+                tools=None,
+                max_output_tokens: int = 2048,
+                temperature: float = 0.2,
+                timeout: float | None = None,
+            ) -> LLMResponse:
+                seen_msgs.append(list(messages))
+                if tools and len(seen_msgs) == 1:
+                    return LLMResponse(
+                        content="",
+                        provider="caffeine",
+                        model=model,
+                        tool_calls=[
+                            ToolCall(id="tc_big", name="list_organisation_agents", arguments={})
+                        ],
+                        usage=TokenUsage(30, 30, 60),  # Exceeds 50 cap on turn 2!
+                    )
+                return LLMResponse(
+                    content="Graceful final synthesis complete.",
+                    provider="caffeine",
+                    model=model,
+                    usage=TokenUsage(10, 15, 25),
+                )
+
+        prov = _BudgetMockProvider()
+        gw = ModelGateway(migrated, secrets, db, providers={"caffeine": prov})
+        orch = Orchestrator(migrated, secrets, db, gateway=gw)
+        task, res = await orch.execute_task("Analyze organisation", agent_name="manager")
+        assert res.success is True
+        assert "Graceful final synthesis complete" in res.summary
+        assert any("budget cap reached" in n.lower() for n in res.fallback_notices)
+        assert format_token_count(12500) == "12.5k"
+    finally:
+        db.close()
+
+
+def test_telegram_markdown_table_rendering() -> None:
+    from multi_agent_system.integrations.telegram_renderer import markdown_to_telegram_html
+
+    md = (
+        "Summary:\n\n"
+        "| Service | Role | Cost |\n"
+        "| --- | --- | --- |\n"
+        "| Paystack | Primary | Free |\n"
+        "| Flutterwave | Backup | Free |\n"
+    )
+    rendered = markdown_to_telegram_html(md)
+    assert "<pre>" in rendered
+    assert "Paystack" in rendered and "Flutterwave" in rendered
+    assert "-+-" in rendered
+
+
+@pytest.mark.asyncio
+async def test_telegram_interactive_dashboard_and_switch_callback(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    settings, secrets, db = _make_env(tmp_path, monkeypatch)
+    try:
+        orch = Orchestrator(settings, secrets, db)
+        spec = orch.factory.create_specialist(
+            role="Fintech Analyst",
+            department="product_strategy",
+            responsibility="Unit economics",
+            objective="NGN pricing",
+            project_slug="fintech",
+        )
+        tg = TelegramControlCentre(orch)
+        captured_markups: list[object] = []
+
+        class _FakeMsg:
+            async def reply_text(self, text, **kwargs):
+                captured_markups.append(kwargs.get("reply_markup"))
+                return SimpleNamespace(edit_text=AsyncMock())
+
+        u = SimpleNamespace(
+            effective_user=SimpleNamespace(id=123456789, username="owner"),
+            effective_chat=SimpleNamespace(id=123456789),
+            effective_message=_FakeMsg(),
+            callback_query=None,
+        )
+        c = SimpleNamespace(args=[])
+        await tg.handle_start(u, c)
+        assert captured_markups and captured_markups[0] is not None
+
+        # Simulate clicking inline "Switch" button -> ui:switch:<agent_id>
+        cb_u = SimpleNamespace(
+            effective_user=SimpleNamespace(id=123456789, username="owner"),
+            effective_chat=SimpleNamespace(id=123456789),
+            effective_message=None,
+            callback_query=SimpleNamespace(
+                data=f"ui:switch:{spec.agent_id}",
+                answer=AsyncMock(),
+                message=_FakeMsg(),
+            ),
+        )
+        await tg.handle_callback_query(cb_u, c)
+        assert tg.active_agent == spec.agent_id
+    finally:
+        db.close()

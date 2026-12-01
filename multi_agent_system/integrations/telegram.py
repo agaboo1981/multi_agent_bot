@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ChatAction, ParseMode
 from telegram.ext import (
     Application,
@@ -27,6 +27,7 @@ from multi_agent_system.core.permissions import ApprovalRequest
 from multi_agent_system.core.task_manager import TaskRecord, TaskStatus
 from multi_agent_system.integrations.telegram_renderer import (
     format_expandable_thoughts,
+    format_token_count,
     markdown_to_telegram_html,
     split_text_chunks,
     strip_markdown_fallback,
@@ -207,29 +208,59 @@ class TelegramControlCentre:
 
     # ---- Command Handlers ----
 
+    def _build_dashboard_keyboard(self) -> InlineKeyboardMarkup:
+        """Build main 3-row interactive Control Centre inline menu."""
+        return InlineKeyboardMarkup(
+            [
+                [
+                    InlineKeyboardButton("👥 Agents", callback_data="ui:agents"),
+                    InlineKeyboardButton("📊 Status", callback_data="ui:status"),
+                    InlineKeyboardButton("🧠 Models", callback_data="ui:models"),
+                ],
+                [
+                    InlineKeyboardButton("🧠 Memory", callback_data="ui:memory"),
+                    InlineKeyboardButton("🛡️ Audit", callback_data="ui:audit"),
+                    InlineKeyboardButton("🎬 Content", callback_data="ui:content"),
+                ],
+                [
+                    InlineKeyboardButton("🔎 Discover AI", callback_data="ui:discover"),
+                    InlineKeyboardButton("💰 Budget", callback_data="ui:budget"),
+                    InlineKeyboardButton("🔄 Refresh", callback_data="ui:home"),
+                ],
+            ]
+        )
+
+    def _build_dashboard_text(self) -> str:
+        prov_status = self.orchestrator.gateway.get_provider_status()
+        prov_badges = " | ".join(
+            f"{'🟢' if ok else '⚪'} {name}" for name, (ok, _) in prov_status.items()
+        )
+        box_st = self.orchestrator.box.status_dict()
+        dyn_count = len(self.orchestrator.registry.list_agents(status="active"))
+        pending_count = len(self.orchestrator.permissions.list_pending_approvals())
+        return (
+            "🤖 **Autonomous Multi-Agent AI Operating System**\n"
+            "──────────\n"
+            f"🎯 **Active Target:** `{self.active_agent}`  |  👥 **Specialists:** `{dyn_count}`\n"
+            f"💰 **Task Budget:** `{self.settings.default_task_token_budget:,}` tokens  |  "
+            f"⏳ **Approvals:** `{pending_count}`\n"
+            f"🔌 **AI Providers:** {prov_badges}\n"
+            f"🖥️ **Simular Box:** {'🟢 Connected' if box_st['connected'] else '⚪ ' + box_st['status']}\n"
+            "──────────\n"
+            "💬 Message directly, run `/team <objective>` to assemble a team, "
+            "or tap a button below."
+        )
+
     async def handle_start(
         self, update: Update, context: ContextTypes.DEFAULT_TYPE
     ) -> None:
         if not await self._guard_owner(update):
             return
-        prov_status = self.orchestrator.gateway.get_provider_status()
-        prov_lines = [
-            f"- {name}: {'✅' if ok else '⚠️'} {msg}"
-            for name, (ok, msg) in prov_status.items()
-        ]
-        box_st = self.orchestrator.box.status_dict()
-        dyn_count = len(self.orchestrator.registry.list_agents(status="active"))
-        text = (
-            "🤖 Autonomous Multi-Agent AI Operating System\n"
-            f"Central Manager: `MANAGER` | Active Target: `{self.active_agent}`\n"
-            f"Active Dynamic Specialists: {dyn_count}\n"
-            f"Storage: {self.settings.base_data_dir}\n\n"
-            "AI Providers:\n" + "\n".join(prov_lines) + "\n\n"
-            f"Simular Box: {'✅ Connected' if box_st['connected'] else '⚠️ ' + box_st['status']}\n\n"
-            "Describe any goal directly, use `/team <objective>` to assemble a multi-agent team, "
-            "`@<agent_id>` to message a specialist, or /help for all commands."
+        await self._send_safe_text(
+            update.effective_message,
+            self._build_dashboard_text(),
+            reply_markup=self._build_dashboard_keyboard(),
         )
-        await self._send_safe_text(update.effective_message, text)
 
     async def handle_help(
         self, update: Update, context: ContextTypes.DEFAULT_TYPE
@@ -238,32 +269,33 @@ class TelegramControlCentre:
             return
         text = (
             "📖 **Control Centre Commands**\n"
-            "/start — System dashboard & health\n"
+            "/start — Interactive dashboard & health\n"
             "/help — Command reference\n"
-            "/agents — List Central Manager & dynamically assembled specialists\n"
-            "/status — Tasks, providers, Box MCP, and token usage\n"
+            "/agents — Manage Central Manager & specialists\n"
+            "/status — Tasks, polyglot engines, Box MCP & usage\n"
+            "/budget `[tokens]` — Inspect or update task token budget\n"
             "/models `[agent provider model]` — Inspect/update models & smart router\n"
-            "/switch `<agent_id>` — Switch default chat target (`manager` or dynamic ID)\n"
+            "/switch `<agent_id>` — Switch default chat target\n"
             "/task `<instruction>` — Run a tracked task\n"
-            "/team `<objective>` — Dynamically assemble & run an AI organisation team\n"
-            "/meeting `[project_slug] <topic>` — Hold a multi-round virtual meeting & critique\n"
-            "/bots `[list|create|register|stop|forward]` — Sub-bot factory & alerting\n"
-            "/discover `[status]` — Run or inspect Free AI API Discovery & Testing\n"
-            "/autonomy `[status|enable|disable|run]` — Inspect or control background jobs\n"
-            "/audit `[verify|recent [N]|watchdog]` — Tamper-evident security audit & budget watchdog\n"
-            "/content `[list|draft|chart|queue]` — Content, charts & approval-gated social studio\n"
+            "/team `<objective>` — Dynamically assemble & run an AI team\n"
+            "/meeting `[project_slug] <topic>` — Hold a multi-round virtual meeting\n"
+            "/bots `[list|create|register|stop|forward]` — Sub-bot factory & alerts\n"
+            "/discover `[status]` — Free AI API Discovery & Testing\n"
+            "/autonomy `[status|enable|disable|run]` — Background scheduler\n"
+            "/audit `[verify|recent [N]|watchdog]` — Tamper-evident security audit & watchdog\n"
+            "/content `[list|draft|chart|queue]` — Content, charts & publishing studio\n"
             "/mcp `[list|search|add|connect|remove|tools|auth]` — Universal MCP Hub\n"
             "/connectors `[list|add|auth|call]` — Direct REST & Webhook Connectors\n"
-            "/memory `<search|list|delete|update|cortex>` — Inspect SQLite & Cortex Markdown memory\n"
+            "/memory `<search|list|delete|update|cortex>` — SQLite & Cortex memory\n"
             "/files `[list|get <name>]` — List or download Drive files\n"
             "/skills `[list|info <name>|add <name> <md>]` — Manage SKILL.md skills\n"
             "/approve `<id>` / `/reject <id>` — Approve or reject sensitive actions\n"
             "/cancel `<task_id>` — Cancel running or paused task\n"
-            "/box_auth `[callback_url]` — Start or complete Box OAuth flow\n"
-            "/backup `[restore]` — Encrypt & sync SQLite + Cortex memory to cloud backup\n"
-            "/update `[git_repo_url]` — Pull updates from Git or upload `.tar.gz`\n\n"
-            "Shortcuts: prefix any message with `@<agent_id>` to message a specialist directly, "
-            "or paste a `{\"mcpServers\": ...}` JSON block to auto-connect MCP servers."
+            "/box_auth `[callback_url]` — Box OAuth setup\n"
+            "/backup `[restore]` — Encrypted Gist backup & restore\n"
+            "/update `[git_repo_url]` — Pull Git updates & hot-reload\n\n"
+            "Shortcuts: prefix a message with `@<agent_id>`, "
+            "or paste a `{\"mcpServers\": ...}` JSON block to connect MCP servers."
         )
         await self._send_safe_text(update.effective_message, text)
 
@@ -274,26 +306,47 @@ class TelegramControlCentre:
             return
         mgr = self.orchestrator.manager
         mgr_cfg = self.orchestrator.gateway.get_agent_config("manager")
-        marker = " (ACTIVE)" if self.active_agent == "manager" else ""
+        marker = " 🟢 ACTIVE" if self.active_agent == "manager" else ""
         lines = [
             "🏛️ **Central Coordinator:**",
             f"• `manager`{marker} — {mgr.role}\n"
-            f"  Provider: {mgr_cfg.provider} | Model: {mgr_cfg.model}\n"
-            f"  Tools: {', '.join(sorted(mgr.permitted_tool_names))}",
+            f"  Model: `{mgr_cfg.provider}/{mgr_cfg.model}` · Tools: {len(mgr.permitted_tool_names)}",
         ]
         dyn = self.orchestrator.registry.list_agents()
         lines.append(f"\n👥 **Dynamic Specialists ({len(dyn)}):**")
+        switch_buttons: list[list[InlineKeyboardButton]] = [
+            [
+                InlineKeyboardButton(
+                    f"{'✅ ' if self.active_agent == 'manager' else ''}Switch → manager",
+                    callback_data="ui:switch:manager",
+                )
+            ]
+        ]
         if not dyn:
             lines.append("• (none created yet — describe a complex project or run `/team <objective>`)")
         else:
-            for spec in dyn[:20]:
-                m = " (ACTIVE)" if spec.agent_id == self.active_agent else ""
+            row_btns: list[InlineKeyboardButton] = []
+            for idx, spec in enumerate(dyn[:20]):
+                m = " 🟢 ACTIVE" if spec.agent_id == self.active_agent else ""
                 proj = f" | proj={spec.project_slug}" if spec.project_slug else ""
                 lines.append(
                     f"• `{spec.agent_id}`{m} [{spec.status}] — {spec.role} ({spec.department}{proj})\n"
                     f"  Skills: {', '.join(spec.assigned_skills) or '(none)'} | Tools: {', '.join(spec.allowed_tools)}"
                 )
-        await self._send_safe_text(update.effective_message, "\n".join(lines))
+                if idx < 6 and spec.status == "active":
+                    label = f"{'✅ ' if spec.agent_id == self.active_agent else ''}{spec.agent_id[:18]}"
+                    row_btns.append(InlineKeyboardButton(label, callback_data=f"ui:switch:{spec.agent_id}"))
+                    if len(row_btns) == 2:
+                        switch_buttons.append(row_btns)
+                        row_btns = []
+            if row_btns:
+                switch_buttons.append(row_btns)
+        switch_buttons.append([InlineKeyboardButton("🏠 Home", callback_data="ui:home")])
+        await self._send_safe_text(
+            update.effective_message,
+            "\n".join(lines),
+            reply_markup=InlineKeyboardMarkup(switch_buttons),
+        )
 
     async def handle_status(
         self, update: Update, context: ContextTypes.DEFAULT_TYPE
@@ -435,17 +488,15 @@ class TelegramControlCentre:
         result: AgentExecutionResult,
         thought_bubble: Any = None,
     ) -> None:
-        lines: list[str] = []
+        lines: list[str] = [result.summary.strip() or "(empty response)"]
+        if result.sources:
+            lines.append("🔗 **Sources:**\n" + "\n".join(f"- {s}" for s in result.sources[:10]))
         if result.fallback_notices:
             lines.append("\n".join(result.fallback_notices))
-        header = (
-            f"{'✅' if result.success else '⚠️'} **[{task.task_id}]** "
-            f"**{result.agent_name.upper()}** ({task.status.value}, {result.token_usage.total_tokens} tokens)"
-        )
-        lines.append(header)
-        lines.append(result.summary)
-        if result.sources:
-            lines.append("**Sources:**\n" + "\n".join(f"- {s}" for s in result.sources[:10]))
+        tok_str = format_token_count(result.token_usage.total_tokens)
+        badge = "✅" if result.success else "⚠️"
+        footer = f"──────────\n_{badge} {result.agent_name} · {tok_str} tokens · #{task.task_id}_"
+        lines.append(footer)
         body_md = "\n\n".join(lines)
 
         if thought_bubble is not None:
@@ -991,6 +1042,10 @@ class TelegramControlCentre:
         orch.web_research.__class__ = _web_mod.WebResearchAdapter
         orch.secrets.load_vault_secrets(orch.db)
 
+        if orch.settings.default_task_token_budget < 200000:
+            orch.settings.default_task_token_budget = 250000
+            orch.settings.save_runtime_config()
+
         # Rebuild tool registry and re-instantiate Central Manager & dynamic resolver
         orch.tool_registry = orch._build_tool_registry()
         orch.manager = ManagerAgent(
@@ -1002,6 +1057,9 @@ class TelegramControlCentre:
             tool_registry=orch.tool_registry,
             cortex_memory=orch.cortex,
         )
+        orch.self_improvement.load_active_generated_tools(
+            orch.tool_registry, orch.manager.permitted_tool_names
+        )
         orch.agents = {"manager": orch.manager}
         orch.collaboration.invoke_agent_fn = orch._invoke_any_agent
         orch.skills.discover_skills()
@@ -1009,6 +1067,7 @@ class TelegramControlCentre:
         if self.application is not None:
             self.application.handlers.clear()
             self._register_handlers(self.application)
+            await self._register_bot_menu(self.application)
 
         box_status: tuple[bool, str] | None = None
         if orch.box.auth_mode() != "unauthenticated" and not orch.box.is_connected():
@@ -1311,8 +1370,9 @@ class TelegramControlCentre:
         if not query or not query.data:
             return
         await query.answer()
-        action, _, apr_id = query.data.partition(":")
-        if action in ("approve", "reject") and apr_id:
+        data = query.data
+        if data.startswith("approve:") or data.startswith("reject:"):
+            action, _, apr_id = data.partition(":")
             approved = action == "approve"
             req = self.orchestrator.permissions.resolve_approval(apr_id, approved=approved)
             note = await self._apply_approval_side_effects(req, approved=approved) if req else ""
@@ -1322,6 +1382,74 @@ class TelegramControlCentre:
                 else f"Approval `{apr_id}` not found."
             )
             await query.edit_message_text(text=status_txt)
+            return
+
+        msg_target = getattr(query, "message", None) or update.effective_message
+        if data == "ui:home":
+            await self._send_safe_text(
+                msg_target,
+                self._build_dashboard_text(),
+                reply_markup=self._build_dashboard_keyboard(),
+            )
+        elif data == "ui:agents":
+            await self.handle_agents(update, context)
+        elif data == "ui:status":
+            await self.handle_status(update, context)
+        elif data == "ui:models":
+            await self.handle_models(update, context)
+        elif data == "ui:memory":
+            snapshot = self.orchestrator.cortex.get_frozen_snapshot()
+            await self._send_safe_text(msg_target, "🧠 **Cortex Core Snapshot:**\n" + snapshot)
+        elif data == "ui:audit":
+            await self.handle_audit(update, context)
+        elif data == "ui:content":
+            await self.handle_content(update, context)
+        elif data == "ui:discover":
+            await self.handle_discover(update, context)
+        elif data == "ui:budget":
+            await self.handle_budget(update, context)
+        elif data.startswith("ui:switch:"):
+            target = data.split("ui:switch:", 1)[1].lower().strip()
+            target_agent = self.orchestrator.get_agent(target)
+            if target_agent is not None:
+                self.active_agent = target
+                await self._send_safe_text(
+                    msg_target,
+                    f"✅ Switched active chat target to `{target}` ({target_agent.role}).",
+                )
+            else:
+                await self._send_safe_text(msg_target, f"⚠️ Agent `{target}` is not active.")
+
+    async def handle_budget(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        if not await self._guard_owner(update):
+            return
+        args = context.args or []
+        if not args:
+            wd = self.orchestrator.audit.run_watchdog_check(
+                self.orchestrator.gateway, self.orchestrator.permissions
+            )
+            await self._send_safe_text(
+                update.effective_message,
+                f"💰 **Token Budget Settings**\n"
+                f"• Per-Task Token Budget: `{self.settings.default_task_token_budget:,}`\n"
+                f"• Daily Background Cap: `{self.settings.daily_background_token_budget:,}`\n"
+                f"• Today's Total Spend: `{wd['daily_tokens']:,} / {wd['daily_token_cap']:,}`\n\n"
+                "Update live with `/budget <new_task_tokens>` (e.g. `/budget 350000`).",
+            )
+            return
+        try:
+            new_val = max(10000, int(args[0].replace(",", "")))
+        except ValueError:
+            await self._send_safe_text(update.effective_message, "Usage: `/budget <integer_tokens>`")
+            return
+        self.settings.default_task_token_budget = new_val
+        self.settings.save_runtime_config()
+        await self._send_safe_text(
+            update.effective_message,
+            f"✅ Updated per-task token budget to `{new_val:,}` tokens (saved to runtime config).",
+        )
 
     async def handle_meeting(
         self, update: Update, context: ContextTypes.DEFAULT_TYPE
@@ -1782,6 +1910,7 @@ class TelegramControlCentre:
         app.add_handler(CommandHandler("help", self.handle_help))
         app.add_handler(CommandHandler("agents", self.handle_agents))
         app.add_handler(CommandHandler("status", self.handle_status))
+        app.add_handler(CommandHandler("budget", self.handle_budget))
         app.add_handler(CommandHandler("models", self.handle_models))
         app.add_handler(CommandHandler("switch", self.handle_switch))
         app.add_handler(CommandHandler("task", self.handle_task))
@@ -1818,12 +1947,38 @@ class TelegramControlCentre:
         self.application = app
         return app
 
+    async def _register_bot_menu(self, app: Application) -> None:
+        """Populate Telegram's native '/' command menu cleanly."""
+        commands = [
+            BotCommand("start", "Interactive dashboard & quick actions"),
+            BotCommand("agents", "View & switch Manager / specialists"),
+            BotCommand("team", "Assemble dynamic team for an objective"),
+            BotCommand("meeting", "Run multi-round meeting & critique"),
+            BotCommand("status", "System, polyglot runtimes & tasks"),
+            BotCommand("budget", "View or adjust per-task token budget"),
+            BotCommand("models", "Models, smart router & CLI adapters"),
+            BotCommand("memory", "Inspect SQLite & Cortex memory"),
+            BotCommand("audit", "Security hash-chain & watchdog"),
+            BotCommand("content", "Content drafts, charts & publishing"),
+            BotCommand("bots", "Manage connected Telegram sub-bots"),
+            BotCommand("discover", "Discover & test free AI APIs"),
+            BotCommand("autonomy", "Background scheduler jobs"),
+            BotCommand("approve", "Approve pending gated actions"),
+            BotCommand("update", "Pull updates from Git & hot-reload"),
+            BotCommand("help", "Full command reference"),
+        ]
+        try:
+            await app.bot.set_my_commands(commands)
+        except Exception as exc:
+            logger.debug("Skipping Telegram command menu setup: %s", exc)
+
     async def start_async(self) -> None:
         """Start Telegram polling inside an existing asyncio loop (Google Colab compatible)."""
         app = self.build_application()
         await app.initialize()
         me = await app.bot.get_me()
         logger.info("Telegram bot authenticated as @%s (id=%s)", me.username, me.id)
+        await self._register_bot_menu(app)
         await app.start()
         if app.updater is None:
             raise RuntimeError("Telegram Application updater is unavailable.")

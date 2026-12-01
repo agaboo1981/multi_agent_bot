@@ -50,7 +50,7 @@ class TaskRecord:
     results: dict[str, Any] = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
     token_usage: dict[str, int] = field(default_factory=dict)
-    budget_limit: int = 40000
+    budget_limit: int = 250000
     approval_required: bool = False
     start_time: str = ""
     completion_time: str | None = None
@@ -74,7 +74,7 @@ class TaskManager:
         self,
         user_instruction: str,
         assigned_agent: str = "manager",
-        budget_limit: int = 80000,
+        budget_limit: int = 250000,
     ) -> TaskRecord:
         task_id = f"task_{uuid.uuid4().hex[:8]}"
         now = self._now()

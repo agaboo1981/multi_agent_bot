@@ -297,9 +297,10 @@ class ModelGateway:
         tools: list[ToolDefinition] | None = None,
         task_id: str | None = None,
         budget_limit: int | None = None,
+        bypass_budget: bool = False,
     ) -> LLMResponse:
         """Generate an LLM response for a specific agent with explicit fallback reporting."""
-        if task_id:
+        if task_id and not bypass_budget:
             used = self.get_task_token_usage(task_id)
             cap = budget_limit or self.settings.default_task_token_budget
             if used >= cap:

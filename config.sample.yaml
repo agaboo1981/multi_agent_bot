@@ -15,7 +15,7 @@ max_delegation_depth: 3
 max_collaboration_depth: 3
 max_meeting_rounds: 3
 max_agent_calls_per_task: 16
-default_task_token_budget: 80000
+default_task_token_budget: 250000
 daily_background_token_budget: 15000
 auto_routing_enabled: true
 

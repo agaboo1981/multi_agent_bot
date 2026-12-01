@@ -81,7 +81,7 @@ class SystemSettings(BaseModel):
     max_agent_calls_per_task: int = 16
     max_collaboration_depth: int = 3
     max_meeting_rounds: int = 3
-    default_task_token_budget: int = 80000
+    default_task_token_budget: int = 250000
     daily_background_token_budget: int = 15000
     auto_routing_enabled: bool = True
     max_upload_file_bytes: int = 20 * 1024 * 1024  # 20 MB
@@ -247,6 +247,9 @@ class SystemSettings(BaseModel):
             if isinstance(raw, dict):
                 raw["base_data_dir"] = resolved_dir
                 settings = cls.model_validate(raw)
+                if settings.default_task_token_budget < 200000:
+                    settings.default_task_token_budget = 250000
+                    settings.save_runtime_config()
                 settings.ensure_directories()
 
         if secrets is not None:

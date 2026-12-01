@@ -163,7 +163,7 @@ class DatabaseManager:
                 results_json TEXT NOT NULL DEFAULT '{}',
                 errors_json TEXT NOT NULL DEFAULT '[]',
                 token_usage_json TEXT NOT NULL DEFAULT '{}',
-                budget_limit INTEGER NOT NULL DEFAULT 40000,
+                budget_limit INTEGER NOT NULL DEFAULT 250000,
                 approval_required INTEGER NOT NULL DEFAULT 0,
                 start_time TEXT NOT NULL,
                 completion_time TEXT,
