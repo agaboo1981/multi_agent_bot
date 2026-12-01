@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+import httpx
 from telegram import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ChatAction, ParseMode
 from telegram.ext import (
@@ -26,6 +27,7 @@ from multi_agent_system.core.orchestrator import Orchestrator
 from multi_agent_system.core.permissions import ApprovalRequest
 from multi_agent_system.core.task_manager import TaskRecord, TaskStatus
 from multi_agent_system.integrations.telegram_renderer import (
+    format_expandable_sources,
     format_expandable_thoughts,
     format_token_count,
     markdown_to_telegram_html,
@@ -52,8 +54,11 @@ class TelegramControlCentre:
         self.settings = orchestrator.settings
         self.bot_token = bot_token or self.secrets.get("TELEGRAM_BOT_TOKEN")
         self.active_agent: str = "manager"
+        self.response_mode: str = "balanced"  # concise | balanced | deep
         self.application: Application | None = None
         self._owner_chat_id: int | None = self.settings.telegram_owner_id
+        self._draft_api_supported: bool = True
+        self._recent_prompts: dict[str, tuple[str, str]] = {}
 
         # Wire approval notifications to Telegram
         self.orchestrator.permissions.set_notify_callback(self._notify_owner_approval)
@@ -132,6 +137,7 @@ class TelegramControlCentre:
         message_obj: Any,
         html_text: str,
         fallback_raw: str,
+        reply_markup: InlineKeyboardMarkup | None = None,
     ) -> None:
         """Edit an existing Telegram message in place with HTML fallback protection."""
         safe_html = self.secrets.redact(html_text)
@@ -142,16 +148,46 @@ class TelegramControlCentre:
                 safe_html,
                 parse_mode=ParseMode.HTML,
                 disable_web_page_preview=True,
+                reply_markup=reply_markup,
             )
         except Exception as exc:
             if "message is not modified" in str(exc).lower():
                 return
             try:
                 await message_obj.edit_text(
-                    strip_markdown_fallback(self.secrets.redact(fallback_raw))[:TELEGRAM_CHUNK_SIZE]
+                    strip_markdown_fallback(self.secrets.redact(fallback_raw))[:TELEGRAM_CHUNK_SIZE],
+                    reply_markup=reply_markup,
                 )
             except Exception:
                 pass
+
+    async def _send_message_draft(
+        self, chat_id: int, draft_id: int, html_text: str
+    ) -> bool:
+        """Stream ephemeral status/draft preview via Telegram Bot API 9.3+ sendMessageDraft."""
+        if not self._draft_api_supported or not self.bot_token or not chat_id:
+            return False
+        safe_html = self.secrets.redact(html_text)[:4096]
+        url = f"https://api.telegram.org/bot{self.bot_token}/sendMessageDraft"
+        try:
+            async with httpx.AsyncClient(timeout=4.0) as client:
+                resp = await client.post(
+                    url,
+                    json={
+                        "chat_id": int(chat_id),
+                        "draft_id": int(max(1, draft_id)),
+                        "text": safe_html,
+                        "parse_mode": "HTML",
+                    },
+                )
+            if resp.status_code == 200 and resp.json().get("ok"):
+                return True
+            if resp.status_code in (400, 404):
+                self._draft_api_supported = False
+            return False
+        except Exception:
+            self._draft_api_supported = False
+            return False
 
     async def _notify_owner_approval(self, req: ApprovalRequest) -> None:
         """Send an interactive approval prompt to the owner over Telegram."""
@@ -208,10 +244,37 @@ class TelegramControlCentre:
 
     # ---- Command Handlers ----
 
-    def _build_dashboard_keyboard(self) -> InlineKeyboardMarkup:
-        """Build main 3-row interactive Control Centre inline menu."""
+    def _build_response_action_bar(self, task_id: str) -> InlineKeyboardMarkup:
+        """Compact 1-row Grok-style post-response refinement bar."""
         return InlineKeyboardMarkup(
             [
+                [
+                    InlineKeyboardButton("🔄 Retry", callback_data=f"act:retry:{task_id}"),
+                    InlineKeyboardButton("✂️ Shorter", callback_data=f"act:shorter:{task_id}"),
+                    InlineKeyboardButton("🔍 Deeper", callback_data=f"act:deeper:{task_id}"),
+                    InlineKeyboardButton("👥 Team", callback_data=f"act:team:{task_id}"),
+                ]
+            ]
+        )
+
+    def _build_dashboard_keyboard(self) -> InlineKeyboardMarkup:
+        """Build interactive Grok-inspired Control Centre inline menu + response mode row."""
+        return InlineKeyboardMarkup(
+            [
+                [
+                    InlineKeyboardButton(
+                        f"{'• ' if self.response_mode == 'concise' else ''}⚡ Fast",
+                        callback_data="ui:mode:concise",
+                    ),
+                    InlineKeyboardButton(
+                        f"{'• ' if self.response_mode == 'balanced' else ''}⚖️ Balanced",
+                        callback_data="ui:mode:balanced",
+                    ),
+                    InlineKeyboardButton(
+                        f"{'• ' if self.response_mode == 'deep' else ''}🧠 Deep",
+                        callback_data="ui:mode:deep",
+                    ),
+                ],
                 [
                     InlineKeyboardButton("👥 Agents", callback_data="ui:agents"),
                     InlineKeyboardButton("📊 Status", callback_data="ui:status"),
@@ -488,21 +551,39 @@ class TelegramControlCentre:
         result: AgentExecutionResult,
         thought_bubble: Any = None,
     ) -> None:
+        self._recent_prompts[task.task_id] = (task.user_instruction, result.agent_name)
+        if len(self._recent_prompts) > 40:
+            oldest_key = next(iter(self._recent_prompts))
+            self._recent_prompts.pop(oldest_key, None)
+
         lines: list[str] = [result.summary.strip() or "(empty response)"]
-        if result.sources:
-            lines.append("🔗 **Sources:**\n" + "\n".join(f"- {s}" for s in result.sources[:10]))
         if result.fallback_notices:
             lines.append("\n".join(result.fallback_notices))
+
+        elapsed = (
+            thought_bubble.elapsed_seconds()
+            if thought_bubble is not None and hasattr(thought_bubble, "elapsed_seconds")
+            else None
+        )
         tok_str = format_token_count(result.token_usage.total_tokens)
+        dur_str = f" · {elapsed:.1f}s" if elapsed is not None and elapsed > 0.1 else ""
         badge = "✅" if result.success else "⚠️"
-        footer = f"──────────\n_{badge} {result.agent_name} · {tok_str} tokens · #{task.task_id}_"
+        footer = f"──────────\n_{badge} {result.agent_name} · {tok_str} tok{dur_str} · #{task.task_id}_"
         lines.append(footer)
         body_md = "\n\n".join(lines)
+        action_bar = self._build_response_action_bar(task.task_id)
 
         if thought_bubble is not None:
-            await thought_bubble.finalize(body_md)
+            await thought_bubble.finalize(
+                body_md,
+                sources=result.sources,
+                reply_markup=action_bar,
+            )
         else:
-            await self._send_safe_text(reply_target, body_md)
+            if result.sources:
+                src_md = "**Sources:**\n" + "\n".join(f"- {s}" for s in result.sources[:10])
+                body_md = f"{lines[0]}\n\n{src_md}\n\n" + "\n\n".join(lines[1:])
+            await self._send_safe_text(reply_target, body_md, reply_markup=action_bar)
 
         # Automatically return generated images/documents back through Telegram
         for artifact_path in result.artifacts:
@@ -519,7 +600,7 @@ class TelegramControlCentre:
                     logger.warning("Failed sending artifact %s: %s", p, exc)
 
     def _create_thought_bubble(self, reply_target: Any, initial_label: str = "Thinking...") -> Any:
-        """Create a Grok-style single live-edited <blockquote expandable> thought bubble."""
+        """Create a Grok-style single live thought bubble (sendMessageDraft with editMessageText fallback)."""
         tg = self
 
         class _LiveThoughtBubble:
@@ -527,16 +608,33 @@ class TelegramControlCentre:
                 self.steps: list[str] = []
                 self.status_msg: Any = None
                 self._last_edit: float = 0.0
+                self._started_at: float = time.monotonic()
+                self._draft_id: int = max(1, int(time.time() * 1000) % 2_000_000_000)
+                self._using_draft: bool = False
                 self._typing_task: asyncio.Task[None] | None = None
                 self._closed = False
 
+            def elapsed_seconds(self) -> float:
+                return max(0.0, time.monotonic() - self._started_at)
+
             async def start(self) -> None:
-                # Only send an editable placeholder if reply_target supports live message editing (real Telegram)
+                self._started_at = time.monotonic()
                 if tg.application is not None and tg._owner_chat_id is not None:
                     self._typing_task = asyncio.create_task(self._typing_loop())
+                    init_html = format_expandable_thoughts(
+                        [], active_status=initial_label, elapsed_seconds=0.0
+                    )
+                    if tg._draft_api_supported:
+                        ok = await tg._send_message_draft(
+                            tg._owner_chat_id, self._draft_id, init_html
+                        )
+                        if ok:
+                            self._using_draft = True
+                            self._last_edit = time.monotonic()
+                            return
                     try:
                         self.status_msg = await reply_target.reply_text(
-                            format_expandable_thoughts([], active_status=initial_label),
+                            init_html,
                             parse_mode=ParseMode.HTML,
                         )
                         self._last_edit = time.monotonic()
@@ -557,18 +655,30 @@ class TelegramControlCentre:
                 clean = tg.secrets.redact(step_text.strip())
                 if clean:
                     self.steps.append(clean)
-                if self.status_msg is None or not hasattr(self.status_msg, "edit_text"):
-                    return
                 now = time.monotonic()
-                if now - self._last_edit < 0.8:
+                if now - self._last_edit < 0.7:
                     return
                 self._last_edit = now
                 html_txt = format_expandable_thoughts(
-                    self.steps, active_status=clean, collapsed=False
+                    self.steps,
+                    active_status=clean,
+                    collapsed=False,
+                    elapsed_seconds=self.elapsed_seconds(),
                 )
-                await tg._edit_safe_html(self.status_msg, html_txt, clean)
+                if self._using_draft and tg._owner_chat_id is not None:
+                    ok = await tg._send_message_draft(tg._owner_chat_id, self._draft_id, html_txt)
+                    if ok:
+                        return
+                    self._using_draft = False
+                if self.status_msg is not None and hasattr(self.status_msg, "edit_text"):
+                    await tg._edit_safe_html(self.status_msg, html_txt, clean)
 
-            async def finalize(self, final_markdown: str) -> None:
+            async def finalize(
+                self,
+                final_markdown: str,
+                sources: list[str] | None = None,
+                reply_markup: InlineKeyboardMarkup | None = None,
+            ) -> None:
                 self._closed = True
                 if self._typing_task is not None:
                     self._typing_task.cancel()
@@ -580,17 +690,34 @@ class TelegramControlCentre:
                 safe_md = tg.secrets.redact(final_markdown)
                 body_html = markdown_to_telegram_html(safe_md)
                 thought_html = format_expandable_thoughts(
-                    self.steps, collapsed=True
+                    self.steps,
+                    collapsed=True,
+                    elapsed_seconds=self.elapsed_seconds() if self.steps else None,
                 )
-                combined_html = f"{thought_html}\n\n{body_html}" if thought_html else body_html
+                src_html = format_expandable_sources(sources or [])
+                parts = [p for p in (thought_html, body_html, src_html) if p]
+                combined_html = "\n\n".join(parts)
 
                 if self.status_msg is not None and hasattr(self.status_msg, "edit_text"):
                     chunks = split_telegram_message(combined_html)
-                    await tg._edit_safe_html(self.status_msg, chunks[0], safe_md)
-                    for extra_chunk in chunks[1:]:
-                        await tg._send_safe_text(reply_target, extra_chunk, already_html=True)
+                    if len(chunks) == 1:
+                        await tg._edit_safe_html(
+                            self.status_msg, chunks[0], safe_md, reply_markup=reply_markup
+                        )
+                    else:
+                        await tg._edit_safe_html(self.status_msg, chunks[0], safe_md)
+                        for idx, extra_chunk in enumerate(chunks[1:], start=1):
+                            rm = reply_markup if idx == len(chunks) - 1 else None
+                            await tg._send_safe_text(
+                                reply_target, extra_chunk, reply_markup=rm, already_html=True
+                            )
                 else:
-                    await tg._send_safe_text(reply_target, safe_md)
+                    chunks = split_telegram_message(combined_html)
+                    for idx, chunk in enumerate(chunks):
+                        rm = reply_markup if idx == len(chunks) - 1 else None
+                        await tg._send_safe_text(
+                            reply_target, chunk, reply_markup=rm, already_html=True
+                        )
 
         return _LiveThoughtBubble()
 
@@ -1419,6 +1546,54 @@ class TelegramControlCentre:
                 )
             else:
                 await self._send_safe_text(msg_target, f"⚠️ Agent `{target}` is not active.")
+        elif data.startswith("ui:mode:"):
+            mode = data.split("ui:mode:", 1)[1].lower().strip()
+            if mode in {"concise", "balanced", "deep"}:
+                self.response_mode = mode
+                await self._send_safe_text(
+                    msg_target,
+                    self._build_dashboard_text(),
+                    reply_markup=self._build_dashboard_keyboard(),
+                )
+        elif data.startswith("act:"):
+            parts = data.split(":", 2)
+            if len(parts) == 3:
+                act_kind, t_id = parts[1], parts[2]
+                saved = self._recent_prompts.get(t_id)
+                if not saved:
+                    await self._send_safe_text(
+                        msg_target, "⚠️ Original prompt expired from memory; resend your message."
+                    )
+                    return
+                orig_prompt, orig_agent = saved
+                uid = update.effective_user.id if update.effective_user else None
+                if act_kind == "team":
+                    bubble = self._create_thought_bubble(
+                        msg_target, initial_label="Escalating to team..."
+                    )
+                    await bubble.start()
+                    task, result = await self.orchestrator.run_team_task(
+                        objective=orig_prompt, user_id=uid, progress_callback=bubble.push_step
+                    )
+                    await self._send_task_result(msg_target, task, result, thought_bubble=bubble)
+                    return
+                if act_kind == "shorter":
+                    prompt_to_run = (
+                        f"Condense the answer into crisp, high-signal bullet points: {orig_prompt}"
+                    )
+                elif act_kind == "deeper":
+                    prompt_to_run = (
+                        f"Provide a deep, comprehensive technical & strategic breakdown for: {orig_prompt}"
+                    )
+                else:
+                    prompt_to_run = orig_prompt
+                await self._run_and_report_task(
+                    msg_target,
+                    instruction=prompt_to_run,
+                    agent_name=orig_agent,
+                    user_id=uid,
+                    apply_mode_prefix=False,
+                )
 
     async def handle_budget(
         self, update: Update, context: ContextTypes.DEFAULT_TYPE
@@ -1888,14 +2063,22 @@ class TelegramControlCentre:
         instruction: str,
         agent_name: str,
         user_id: int | None = None,
+        apply_mode_prefix: bool = True,
     ) -> None:
+        effective_inst = instruction
+        if apply_mode_prefix:
+            if self.response_mode == "concise":
+                effective_inst = f"[Response style: concise & punchy]\n{instruction}"
+            elif self.response_mode == "deep":
+                effective_inst = f"[Response style: deep, thorough analysis]\n{instruction}"
+
         bubble = self._create_thought_bubble(
             reply_target, initial_label=f"{agent_name.upper()} is thinking..."
         )
         await bubble.start()
 
         task, result = await self.orchestrator.execute_task(
-            instruction=instruction,
+            instruction=effective_inst,
             agent_name=agent_name,
             user_id=user_id,
             progress_callback=bubble.push_step,

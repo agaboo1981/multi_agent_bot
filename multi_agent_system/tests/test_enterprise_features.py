@@ -383,3 +383,134 @@ async def test_telegram_interactive_dashboard_and_switch_callback(tmp_path: Path
         assert tg.active_agent == spec.agent_id
     finally:
         db.close()
+
+
+def test_grok_style_renderer_sources_and_elapsed_thoughts() -> None:
+    from multi_agent_system.integrations.telegram_renderer import (
+        format_expandable_sources,
+        format_expandable_thoughts,
+    )
+
+    live = format_expandable_thoughts(
+        ["Step 1", "Step 2"],
+        active_status="Step 2",
+        collapsed=False,
+        elapsed_seconds=3.4,
+    )
+    assert "(3.4s)" in live
+    assert "<blockquote expandable>" in live
+
+    done = format_expandable_thoughts(
+        ["Step 1", "Step 2"],
+        collapsed=True,
+        elapsed_seconds=3.4,
+    )
+    assert "2 steps · 3.4s" in done
+
+    src_html = format_expandable_sources(
+        ["https://paystack.com/docs", "https://paystack.com/docs", "local:notes.md"]
+    )
+    assert "Sources (2)" in src_html
+    assert '<a href="https://paystack.com/docs">' in src_html
+
+
+@pytest.mark.asyncio
+async def test_grok_style_post_response_action_bar_and_mode_switch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from multi_agent_system.core.model_gateway import ModelGateway
+    from multi_agent_system.providers.base import BaseProvider, LLMMessage, LLMResponse
+
+    settings, secrets, db = _make_env(tmp_path, monkeypatch)
+    try:
+        seen_instructions: list[str] = []
+
+        class _GrokMockProvider(BaseProvider):
+            name = "caffeine"
+
+            def is_configured(self) -> bool:
+                return True
+
+            async def validate_connection(self) -> tuple[bool, str]:
+                return True, "ok"
+
+            async def list_models(self) -> list[str]:
+                return ["router"]
+
+            async def generate(
+                self,
+                messages: list[LLMMessage],
+                model: str,
+                system_prompt: str = "",
+                tools=None,
+                max_output_tokens: int = 2048,
+                temperature: float = 0.2,
+                timeout: float | None = None,
+            ) -> LLMResponse:
+                seen_instructions.append(messages[-1].content or "")
+                return LLMResponse(
+                    content="Concise response delivered.",
+                    provider="caffeine",
+                    model=model,
+                    usage=TokenUsage(10, 15, 25),
+                )
+
+        gw = ModelGateway(settings, secrets, db, providers={"caffeine": _GrokMockProvider()})
+        orch = Orchestrator(settings, secrets, db, gateway=gw)
+        tg = TelegramControlCentre(orch)
+
+        markups: list[object] = []
+
+        class _FakeMsg:
+            async def reply_text(self, text, **kwargs):
+                markups.append(kwargs.get("reply_markup"))
+                return SimpleNamespace(edit_text=AsyncMock())
+
+        task_rec = orch.tasks.create_task("Explain CBN Tier-1 KYC limits", "manager")
+        orch.tasks.update_status(task_rec.task_id, TaskStatus.COMPLETED, results={"summary": "ok"})
+        res = AgentExecutionResult(
+            agent_name="manager",
+            task_id=task_rec.task_id,
+            success=True,
+            summary="Tier 1 limits apply up to NGN 300k daily.",
+            sources=["https://cbn.gov.ng/kyc"],
+            token_usage=TokenUsage(10, 15, 25),
+        )
+        await tg._send_task_result(_FakeMsg(), task_rec, res)
+        assert markups and markups[-1] is not None
+        btn_callbacks = [b.callback_data for row in markups[-1].inline_keyboard for b in row]
+        assert f"act:retry:{task_rec.task_id}" in btn_callbacks
+        assert f"act:shorter:{task_rec.task_id}" in btn_callbacks
+        assert f"act:deeper:{task_rec.task_id}" in btn_callbacks
+        assert f"act:team:{task_rec.task_id}" in btn_callbacks
+
+        # Toggle response mode to concise via ui:mode:concise
+        c = SimpleNamespace(args=[])
+        mode_cb = SimpleNamespace(
+            effective_user=SimpleNamespace(id=123456789, username="owner"),
+            effective_chat=SimpleNamespace(id=123456789),
+            effective_message=None,
+            callback_query=SimpleNamespace(
+                data="ui:mode:concise",
+                answer=AsyncMock(),
+                message=_FakeMsg(),
+            ),
+        )
+        await tg.handle_callback_query(mode_cb, c)
+        assert tg.response_mode == "concise"
+
+        # Tap act:shorter:<task_id> -> re-runs prompt in condensed form
+        shorter_cb = SimpleNamespace(
+            effective_user=SimpleNamespace(id=123456789, username="owner"),
+            effective_chat=SimpleNamespace(id=123456789),
+            effective_message=None,
+            callback_query=SimpleNamespace(
+                data=f"act:shorter:{task_rec.task_id}",
+                answer=AsyncMock(),
+                message=_FakeMsg(),
+            ),
+        )
+        await tg.handle_callback_query(shorter_cb, c)
+        assert any("condense the answer" in s.lower() for s in seen_instructions)
+    finally:
+        db.close()
