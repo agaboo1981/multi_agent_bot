@@ -1,0 +1,55 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "personal-multi-agent-os"
+version = "1.0.0"
+description = "Persistent, extensible multi-agent AI operating system with Teams of Experts, Cortex memory, polyglot Rust/Node engines, MCP integration, and Telegram control."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+authors = [
+    { name = "agaboo1981" },
+]
+keywords = ["multi-agent", "ai-agents", "telegram-bot", "mcp", "orchestration", "llm"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+
+[project.urls]
+Homepage = "https://github.com/agaboo1981/multi_agent_bot"
+Repository = "https://github.com/agaboo1981/multi_agent_bot"
+Issues = "https://github.com/agaboo1981/multi_agent_bot/issues"
+
+[project.scripts]
+pmas = "multi_agent_system.main:main"
+
+[tool.setuptools.packages.find]
+include = ["multi_agent_system*"]
+
+[tool.pytest.ini_options]
+testpaths = ["multi_agent_system/tests"]
+asyncio_mode = "strict"
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+exclude = [
+    ".git",
+    "__pycache__",
+    "rust_core/target",
+    "node_worker/node_modules",
+    "data_workspace",
+]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "W"]
+ignore = ["E501"]

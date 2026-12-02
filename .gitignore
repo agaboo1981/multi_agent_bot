@@ -13,3 +13,9 @@ __pycache__/
 logs/
 rust_core/target/
 node_worker/node_modules/
+dist/
+build/
+*.egg-info/
+.coverage
+htmlcov/
+.ruff_cache/

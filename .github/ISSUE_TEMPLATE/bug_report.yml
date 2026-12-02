@@ -1,0 +1,44 @@
+name: Bug Report
+description: Report a defect or unexpected behavior in Personal Multi-Agent AI OS
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue! Please verify that no API keys, bot tokens, or personal IDs are pasted below.
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Commands, Telegram inputs, or pytest invocation.
+      placeholder: |
+        1. Run `python -m multi_agent_system.main --health-check`
+        2. Send `/experts run ...`
+        3. Observe error...
+    validations:
+      required: true
+  - type: dropdown
+    id: environment
+    attributes:
+      label: Runtime environment
+      options:
+        - Local Python (Windows)
+        - Local Python (Linux / macOS)
+        - Docker
+        - Google Colab
+        - Heroku
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs (redacted)
+      render: shell

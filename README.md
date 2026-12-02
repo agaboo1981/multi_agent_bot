@@ -1,50 +1,170 @@
+<div align="center">
+
 # Personal Multi-Agent AI Operating System
 
-A persistent, extensible multi-agent AI operating system built for **Google Colab** (with **Google Drive** persistence) and controlled remotely via **Telegram**, portable to any Python 3.11+ environment.
+**An extensible, persistent multi-agent AI operating system controlled via Telegram — featuring WorkBuddy-style Teams of Experts, Cortex SQLite + FTS5 memory, Rust/Node polyglot runtimes, MCP integration, and tamper-evident security.**
+
+[![CI](https://github.com/agaboo1981/multi_agent_bot/actions/workflows/ci.yml/badge.svg)](https://github.com/agaboo1981/multi_agent_bot/actions/workflows/ci.yml)
+[![Release](https://github.com/agaboo1981/multi_agent_bot/actions/workflows/release.yml/badge.svg)](https://github.com/agaboo1981/multi_agent_bot/actions/workflows/release.yml)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![Rust Core](https://img.shields.io/badge/rust-cortex__guard-DEA584?logo=rust&logoColor=black)](rust_core/Cargo.toml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+
+</div>
+
+---
 
 ## Architecture Overview
 
-- **4 Specialized Agents (invoked on demand)**:
-  - **JARVIS** — Main coordinator: plans multi-step workflows, delegates to specialists, combines structured results, asks clarifying questions when needed.
-  - **STARK** — CTO & Engineering Agent: software development, code review, architecture, security audits, controlled Python/shell execution, Simular Box operations.
-  - **FRIDAY** — Research & Intelligence Agent: live web search, page extraction, competitor analysis, cited reports.
-  - **BOND** — Business & Financial Agent: strategy, revenue models, unit economics, risk assessment, Nigerian market analysis.
-- **3 AI Providers behind a Unified ModelGateway**:
-  - **OpenRouter** (`openai` SDK, dynamic models, streaming)
-  - **Google Gemini** (`google-genai` SDK, dynamic model discovery, tool calling)
-  - **Caffeine** (`anthropic` SDK against `https://inference.caffeine.ai`, `ANTHROPIC_AUTH_TOKEN`, default `router`)
-  - Explicit fallback reporting (never silent switching) + per-agent model persistence.
-- **Simular Box Cloud Computer & General MCP Ecosystem**:
-  - Single shared remote Streamable HTTP MCP connection to `https://mcp.box.simular.ai/mcp` with dynamic tool discovery and task-level locking.
-  - Extensible `MCPManager` configured via `mcp_servers.json` on Google Drive.
-- **Persistent SQLite Memory & Checkpointing**:
-  - Stored on Google Drive (`db/system_memory.sqlite3`) using WAL mode with explicit checkpoints across 7 memory domains + tasks + approvals + audit logs.
-- **Security & Approval Gate**:
-  - Owner-only Telegram access (`TELEGRAM_OWNER_ID`).
-  - Mandatory `/approve` or inline button confirmation for external messages, publishing, purchases, important deletes, account changes, and sensitive commands.
-  - Secret redaction across logs, SQLite, Telegram replies, and stripped subprocess environments.
+```mermaid
+flowchart TB
+    User["Owner (Telegram Control Centre)"] --> Guard["Owner Auth & Approval Gate"]
+    Guard --> Orch["Central Orchestrator & ManagerAgent"]
 
-## Quick Start (Google Colab)
+    Orch --> Experts["Teams of Experts Engine\n(Hub-and-Spoke SOPs + Fast-Path)"]
+    Orch --> Factory["Dynamic Agent Factory & Collaboration"]
+    Orch --> Gateway["Unified ModelGateway\n(OpenRouter · Gemini · Caffeine)"]
+    Orch --> Memory["SQLite WAL + Cortex FTS5 Memory"]
+    Orch --> Tools["Universal MCP Hub · Box · Connectors · ContentStudio"]
+    Orch --> Polyglot["Polyglot Bridge"]
 
-1. Configure your secrets in **Colab Secrets** (see [docs/COLAB_SECRETS_GUIDE.md](docs/COLAB_SECRETS_GUIDE.md)).
-2. Upload or clone this repository into Google Drive (e.g., `/content/drive/MyDrive/PersonalMultiAgentOS/repo`) or Colab workspace.
-3. Open [`Personal_Multi_Agent_OS_Colab.ipynb`](Personal_Multi_Agent_OS_Colab.ipynb).
-4. Run the **Single-Cell Quick Startup & Recovery** cell (or run Stages 1–10 sequentially).
-5. Open your Telegram bot and send `/start`.
+    Polyglot --> Rust["rust_core (cortex_guard)\nRedaction · Injection Guard · BM25"]
+    Polyglot --> Node["node_worker (probe_worker.mjs)\nSSRF-Guarded Async HTTP/MCP Probes"]
+```
 
-## Local / CLI Usage
+---
+
+## Key Capabilities
+
+- **Central Coordinator & Dynamic Specialists**: `ManagerAgent` decomposes goals, dynamically creates least-privilege specialists (`AgentFactory` / `AgentRegistry`), and runs multi-round peer-critique meetings (`CollaborationEngine`).
+- **Teams of Experts (`expert_teams.py`)**:
+  - **5 Curated Teams Built-In**: `software-company`, `deep-research-team`, `product-strategy-team`, `investment-analysis-team`, and `security-audit-team`.
+  - **Hub-and-Spoke Iron Laws**: Team Lead orchestrates `parallel` and `serial` SOP phases, relays verbatim phase outputs downstream, and synthesizes final deliverables without peer-bypassing or lead self-spawning.
+  - **Single-Agent Fast-Path & Discovery**: Intent-based top-3 recommendations (`recommend_teams`), strict manifest validation (`validate_expert_team_package`), and `.codebuddy-plugin/plugin.json` + `agents/*.md` disk package round-tripping.
+- **Clean Milestone Telegram Chat UI**:
+  - Streams concise human-readable progress milestones while preparing (no expandable chain-of-thought dropdowns, no echoed user questions, no source links or code snippet boxes in conversational replies).
+  - Supports inline action buttons, file uploads/downloads, and interactive `/approve` gates.
+- **Unified `ModelGateway` & Smart Router**:
+  - Integrates **OpenRouter**, **Google Gemini**, and **Caffeine** (`https://inference.caffeine.ai`) with per-agent model persistence, token budgets, and explicit fallback notices.
+- **Persistent Cortex & SQLite WAL Memory**:
+  - Crash-safe SQLite WAL persistence across memory domains, `task_history`, `expert_teams`, `expert_team_runs`, `agent_messages`, `pending_approvals`, and FTS5-indexed Cortex Markdown knowledge, plus optional encrypted GitHub Gist cloud sync.
+- **Polyglot Native Acceleration**:
+  - `rust_core` (`cortex_guard`) for high-speed secret redaction, prompt-injection scanning, and BM25 scoring (with transparent pure-Python fallback).
+  - `node_worker` (`probe_worker.mjs`) for SSRF-protected async HTTP and MCP endpoint probing.
+- **Security & Self-Improvement**:
+  - `TELEGRAM_OWNER_ID` strict access lock, SHA-256 hash-chained `security_audit_log`, AST-checked & sandboxed custom Python tool proposals gated by owner `/approve`.
+
+---
+
+## Quick Start
+
+### 1. Local Python (Recommended)
 
 ```bash
+git clone https://github.com/agaboo1981/multi_agent_bot.git
+cd multi_agent_bot
+
+python -m venv .venv
+# Linux / macOS:
+source .venv/bin/activate
+# Windows PowerShell:
+# .venv\Scripts\Activate.ps1
+
 pip install -r requirements.txt
-# Export TELEGRAM_BOT_TOKEN, TELEGRAM_OWNER_ID, and at least one LLM key
+cp .env.example .env
+# Fill in TELEGRAM_BOT_TOKEN, TELEGRAM_OWNER_ID, and at least one LLM API key
+
 python -m multi_agent_system.main --health-check
 python -m multi_agent_system.main
 ```
 
+### 2. Docker
+
+```bash
+docker build -t personal-multi-agent-os .
+docker run -d \
+  --name pmas \
+  --env-file .env \
+  -v pmas_data:/app/data_workspace \
+  personal-multi-agent-os
+```
+
+### 3. Google Colab & Heroku
+
+- **Google Colab**: Open [`Personal_Multi_Agent_OS_Colab.ipynb`](Personal_Multi_Agent_OS_Colab.ipynb) and follow [Colab Secrets Setup Guide](docs/COLAB_SECRETS_GUIDE.md).
+- **Heroku**: Use [`Procfile`](Procfile) & [`app.json`](app.json) and follow [24/7 Heroku Deployment Guide](docs/HEROKU_DEPLOYMENT_GUIDE.md).
+
+---
+
+## Telegram Commands
+
+| Command | Description |
+| --- | --- |
+| `/start`, `/help` | Interactive dashboard and command reference |
+| `/experts [list\|info\|recommend\|run\|runs]` | Browse, recommend, and run curated Teams of Experts SOPs |
+| `/team <objective>` | Dynamically assemble a custom specialist team for an objective |
+| `/meeting [project] <topic>` | Convene a bounded multi-round specialist meeting & critique |
+| `/agents`, `/switch <agent_id>` | Inspect registered agents or switch active chat target |
+| `/models [agent provider model]` | Inspect/update per-agent providers and smart routing |
+| `/task <instruction>`, `/cancel <id>` | Run or cancel tracked tasks |
+| `/status`, `/budget [tokens]` | System diagnostics, polyglot runtime status, and token budgets |
+| `/memory <search\|list\|cortex>` | Query SQLite and Cortex FTS5 persistent memory |
+| `/skills [list\|info\|add]` | Manage `SKILL.md` capability packs |
+| `/mcp`, `/connectors`, `/box_auth` | Manage MCP servers, REST/Webhook connectors, and Simular Box |
+| `/approve <id>`, `/reject <id>` | Approve or reject gated sensitive operations |
+| `/audit [verify\|recent\|watchdog]` | Verify tamper-evident SHA-256 security audit chain |
+| `/content`, `/discover`, `/autonomy`, `/bots`, `/files`, `/backup`, `/update` | Content Studio, API discovery, scheduler, sub-bots, files, Gist backup, Git hot-reload |
+
+---
+
+## Repository Structure
+
+```text
+.
+├── .github/                  # CI/CD workflows, Dependabot, Issue & PR templates
+├── docs/                     # Setup, Colab, Heroku, Box OAuth, and audit guides
+├── multi_agent_system/
+│   ├── agents/               # BaseAgent, ManagerAgent, DynamicAgent
+│   ├── config/               # SystemSettings & encrypted SecretManager
+│   ├── core/                 # Orchestrator, ExpertTeams, Collaboration, ModelGateway, SecurityAudit
+│   ├── execution/            # Guarded Python & shell runners
+│   ├── files/                # Drive/workspace file manager
+│   ├── integrations/         # TelegramControlCentre, clean renderer, MCP, Box, Connectors
+│   ├── memory/               # SQLite WAL DatabaseManager, CortexMemoryEngine, CloudStateSync
+│   ├── providers/            # OpenRouter, Gemini, Caffeine, CLI OAuth adapters
+│   ├── skills/               # SkillManager & built-in SKILL.md domain skills
+│   └── tests/                # Offline & live verification test suites
+├── node_worker/              # SSRF-guarded Node.js HTTP/MCP probe worker
+├── rust_core/                # Rust native crate (cortex_guard)
+├── Dockerfile                # Multi-stage container build (Rust + Python + Node)
+├── pyproject.toml            # Packaging, pytest, and ruff configuration
+└── requirements.txt          # Python runtime & test dependencies
+```
+
+---
+
+## Testing & Verification
+
+```bash
+# Run offline unit & integration test suites
+pytest multi_agent_system/tests -k "not live" -q
+
+# Verify Python compilation
+python -m compileall -q multi_agent_system
+
+# Optional: verify Rust & Node.js workers
+cargo test --manifest-path rust_core/Cargo.toml
+node node_worker/probe_worker.mjs --mode health
+```
+
+---
+
 ## Documentation
 
-- [24/7 Heroku Deployment Guide](docs/HEROKU_DEPLOYMENT_GUIDE.md)
+- [System Audit & Architecture](docs/SYSTEM_AUDIT_AND_ARCHITECTURE.md)
 - [Google Colab Secrets Setup Guide](docs/COLAB_SECRETS_GUIDE.md)
+- [24/7 Heroku Deployment Guide](docs/HEROKU_DEPLOYMENT_GUIDE.md)
 - [Simular Box MCP Authentication Guide](docs/BOX_MCP_AUTH_GUIDE.md)
 - [Troubleshooting Guide](docs/TROUBLESHOOTING_GUIDE.md)
 - [Testing Report](docs/TESTING_REPORT.md)
+- [Contributing](CONTRIBUTING.md) · [Security Policy](SECURITY.md) · [Changelog](CHANGELOG.md) · [License (MIT)](LICENSE)
