@@ -27,10 +27,10 @@ from multi_agent_system.core.orchestrator import Orchestrator
 from multi_agent_system.core.permissions import ApprovalRequest
 from multi_agent_system.core.task_manager import TaskRecord, TaskStatus
 from multi_agent_system.integrations.telegram_renderer import (
-    format_expandable_sources,
-    format_expandable_thoughts,
+    format_milestone_status,
     format_token_count,
     markdown_to_telegram_html,
+    sanitize_chat_reply_markdown,
     split_text_chunks,
     strip_markdown_fallback,
 )
@@ -106,21 +106,37 @@ class TelegramControlCentre:
         text: str,
         reply_markup: InlineKeyboardMarkup | None = None,
         already_html: bool = False,
+        quote_user: bool = True,
     ) -> Any:
         """Redact secrets, convert Markdown to Telegram HTML, and fall back safely if needed."""
         safe_raw = self.secrets.redact(text)
         rendered = safe_raw if already_html else markdown_to_telegram_html(safe_raw)
         chunks = split_telegram_message(rendered)
         last_msg = None
+        use_standalone_send = (
+            not quote_user
+            and self.application is not None
+            and self._owner_chat_id is not None
+            and hasattr(self.application, "bot")
+        )
         for idx, chunk in enumerate(chunks):
             markup = reply_markup if idx == len(chunks) - 1 else None
             try:
-                last_msg = await reply_target.reply_text(
-                    chunk,
-                    parse_mode=ParseMode.HTML,
-                    disable_web_page_preview=True,
-                    reply_markup=markup,
-                )
+                if use_standalone_send:
+                    last_msg = await self.application.bot.send_message(
+                        chat_id=self._owner_chat_id,
+                        text=chunk,
+                        parse_mode=ParseMode.HTML,
+                        disable_web_page_preview=True,
+                        reply_markup=markup,
+                    )
+                else:
+                    last_msg = await reply_target.reply_text(
+                        chunk,
+                        parse_mode=ParseMode.HTML,
+                        disable_web_page_preview=True,
+                        reply_markup=markup,
+                    )
             except TypeError:
                 # Support minimal test fakes whose reply_text only accepts (msg, **kwargs) or (msg)
                 last_msg = await reply_target.reply_text(strip_markdown_fallback(safe_raw))
@@ -128,7 +144,14 @@ class TelegramControlCentre:
             except Exception as exc:
                 logger.debug("HTML send failed (%s); falling back to plaintext.", exc)
                 for p_chunk in split_telegram_message(strip_markdown_fallback(safe_raw)):
-                    last_msg = await reply_target.reply_text(p_chunk, reply_markup=markup)
+                    if use_standalone_send:
+                        last_msg = await self.application.bot.send_message(
+                            chat_id=self._owner_chat_id,
+                            text=p_chunk,
+                            reply_markup=markup,
+                        )
+                    else:
+                        last_msg = await reply_target.reply_text(p_chunk, reply_markup=markup)
                 break
         return last_msg
 
@@ -341,6 +364,7 @@ class TelegramControlCentre:
             "/switch `<agent_id>` — Switch default chat target\n"
             "/task `<instruction>` — Run a tracked task\n"
             "/team `<objective>` — Dynamically assemble & run an AI team\n"
+            "/experts `[list|info|recommend|run|runs]` — Browse & run Teams of Experts\n"
             "/meeting `[project_slug] <topic>` — Hold a multi-round virtual meeting\n"
             "/bots `[list|create|register|stop|forward]` — Sub-bot factory & alerts\n"
             "/discover `[status]` — Free AI API Discovery & Testing\n"
@@ -544,6 +568,56 @@ class TelegramControlCentre:
             f"Switched active chat target to `{target}` ({target_agent.role}).",
         )
 
+    @staticmethod
+    def _humanize_milestone(step_text: str) -> str:
+        """Convert raw internal progress strings into clean user-facing milestones."""
+        clean = (step_text or "").replace("`", "").strip()
+        if not clean:
+            return "Working on request"
+
+        # Strip echoed user topics (e.g. "Convening meeting (3 specialists) on: <question>")
+        clean = re.sub(r"\s+on:\s+.*$", "", clean, flags=re.IGNORECASE)
+
+        tool_match = re.match(r"^[A-Za-z0-9_.-]+\s+running\s+([a-zA-Z0-9_.-]+)$", clean)
+        if tool_match:
+            tool = tool_match.group(1).lower()
+            if tool in {"web_search", "fetch_webpage"}:
+                return "Researching information"
+            if tool in {"memory_read", "memory_search", "memory_write", "memory_store", "memory_consolidate"}:
+                return "Checking memory"
+            if tool == "load_skill":
+                return "Loading specialist guidelines"
+            if tool in {"assemble_project_team", "create_specialist_agent"}:
+                return "Setting up specialist team"
+            if tool == "delegate_to_agent":
+                return "Working with specialist"
+            if tool == "convene_meeting":
+                return "Aligning team findings"
+            if tool in {"run_expert_team", "recommend_expert_team", "inspect_expert_team", "list_expert_teams"}:
+                return "Running expert team"
+            if tool in {"file_read", "file_list", "file_write"}:
+                return "Working with files"
+            if tool in {"python_exec", "shell_exec"}:
+                return "Running analysis"
+            if tool.startswith(("mcp_", "connector_", "box_")):
+                return "Using connected tool"
+            return "Working on task"
+
+        if re.match(r"^[A-Za-z0-9_.-]+\s+delegated\s+to\s+", clean):
+            return "Consulting specialist"
+        if re.match(r"^[A-Za-z0-9_.-]+\s+messaged\s+", clean):
+            return "Coordinating with specialist"
+
+        # Clean up "[Team] Phase 1/2: Name (parallel · member1, member2)" -> "Phase 1/2: Name"
+        phase_match = re.match(r"^\[[^\]]+\]\s*(Phase\s+\d+/\d+:\s*[^()]+)", clean)
+        if phase_match:
+            return phase_match.group(1).strip()
+
+        # Strip "[Team Name] " prefix and any trailing parenthetical member lists
+        clean = re.sub(r"^\[[^\]]+\]\s*", "", clean)
+        clean = re.sub(r"\s*\((?:parallel|serial)\s*·[^)]*\)", "", clean)
+        return clean.strip() or "Working on request"
+
     async def _send_task_result(
         self,
         reply_target: Any,
@@ -556,7 +630,8 @@ class TelegramControlCentre:
             oldest_key = next(iter(self._recent_prompts))
             self._recent_prompts.pop(oldest_key, None)
 
-        lines: list[str] = [result.summary.strip() or "(empty response)"]
+        summary_clean = sanitize_chat_reply_markdown(result.summary.strip()) or "(empty response)"
+        lines: list[str] = [summary_clean]
         if result.fallback_notices:
             lines.append("\n".join(result.fallback_notices))
 
@@ -576,14 +651,23 @@ class TelegramControlCentre:
         if thought_bubble is not None:
             await thought_bubble.finalize(
                 body_md,
-                sources=result.sources,
+                sources=None,
                 reply_markup=action_bar,
             )
         else:
-            if result.sources:
-                src_md = "**Sources:**\n" + "\n".join(f"- {s}" for s in result.sources[:10])
-                body_md = f"{lines[0]}\n\n{src_md}\n\n" + "\n\n".join(lines[1:])
-            await self._send_safe_text(reply_target, body_md, reply_markup=action_bar)
+            safe_md = self.secrets.redact(body_md)
+            html_body = markdown_to_telegram_html(
+                sanitize_chat_reply_markdown(safe_md),
+                allow_code_blocks=False,
+                allow_links=False,
+            )
+            await self._send_safe_text(
+                reply_target,
+                html_body or "(empty response)",
+                reply_markup=action_bar,
+                already_html=True,
+                quote_user=False,
+            )
 
         # Automatically return generated images/documents back through Telegram
         for artifact_path in result.artifacts:
@@ -593,14 +677,14 @@ class TelegramControlCentre:
                     is_img = p.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}
                     with p.open("rb") as f:
                         if is_img and hasattr(reply_target, "reply_photo"):
-                            await reply_target.reply_photo(photo=f, caption=f"`{p.name}`")
+                            await reply_target.reply_photo(photo=f, caption=f"{p.name}")
                         else:
                             await reply_target.reply_document(document=f, filename=p.name)
                 except Exception as exc:
                     logger.warning("Failed sending artifact %s: %s", p, exc)
 
-    def _create_thought_bubble(self, reply_target: Any, initial_label: str = "Thinking...") -> Any:
-        """Create a Grok-style single live thought bubble (sendMessageDraft with editMessageText fallback)."""
+    def _create_thought_bubble(self, reply_target: Any, initial_label: str = "Starting...") -> Any:
+        """Create a clean live milestone tracker (no CoT dropdown, no echoed question)."""
         tg = self
 
         class _LiveThoughtBubble:
@@ -621,9 +705,9 @@ class TelegramControlCentre:
                 self._started_at = time.monotonic()
                 if tg.application is not None and tg._owner_chat_id is not None:
                     self._typing_task = asyncio.create_task(self._typing_loop())
-                    init_html = format_expandable_thoughts(
-                        [], active_status=initial_label, elapsed_seconds=0.0
-                    )
+                    first_milestone = tg._humanize_milestone(initial_label)
+                    self.steps.append(first_milestone)
+                    init_html = format_milestone_status([], current=first_milestone)
                     if tg._draft_api_supported:
                         ok = await tg._send_message_draft(
                             tg._owner_chat_id, self._draft_id, init_html
@@ -633,8 +717,10 @@ class TelegramControlCentre:
                             self._last_edit = time.monotonic()
                             return
                     try:
-                        self.status_msg = await reply_target.reply_text(
-                            init_html,
+                        # Use bot.send_message so Telegram does not quote the user's question
+                        self.status_msg = await tg.application.bot.send_message(
+                            chat_id=tg._owner_chat_id,
+                            text=init_html,
                             parse_mode=ParseMode.HTML,
                         )
                         self._last_edit = time.monotonic()
@@ -652,26 +738,27 @@ class TelegramControlCentre:
                     await asyncio.sleep(4.0)
 
             async def push_step(self, step_text: str) -> None:
-                clean = tg.secrets.redact(step_text.strip())
-                if clean:
-                    self.steps.append(clean)
+                milestone = tg._humanize_milestone(tg.secrets.redact(step_text.strip()))
+                if milestone and (not self.steps or self.steps[-1] != milestone):
+                    self.steps.append(milestone)
                 now = time.monotonic()
                 if now - self._last_edit < 0.7:
                     return
                 self._last_edit = now
-                html_txt = format_expandable_thoughts(
-                    self.steps,
-                    active_status=clean,
-                    collapsed=False,
+                html_txt = format_milestone_status(
+                    self.steps[:-1],
+                    current=self.steps[-1] if self.steps else milestone,
                     elapsed_seconds=self.elapsed_seconds(),
                 )
+                if not html_txt:
+                    return
                 if self._using_draft and tg._owner_chat_id is not None:
                     ok = await tg._send_message_draft(tg._owner_chat_id, self._draft_id, html_txt)
                     if ok:
                         return
                     self._using_draft = False
                 if self.status_msg is not None and hasattr(self.status_msg, "edit_text"):
-                    await tg._edit_safe_html(self.status_msg, html_txt, clean)
+                    await tg._edit_safe_html(self.status_msg, html_txt, milestone)
 
             async def finalize(
                 self,
@@ -687,16 +774,15 @@ class TelegramControlCentre:
                     except asyncio.CancelledError:
                         pass
 
-                safe_md = tg.secrets.redact(final_markdown)
-                body_html = markdown_to_telegram_html(safe_md)
-                thought_html = format_expandable_thoughts(
-                    self.steps,
-                    collapsed=True,
-                    elapsed_seconds=self.elapsed_seconds() if self.steps else None,
+                safe_md = sanitize_chat_reply_markdown(tg.secrets.redact(final_markdown))
+                combined_html = (
+                    markdown_to_telegram_html(
+                        safe_md,
+                        allow_code_blocks=False,
+                        allow_links=False,
+                    )
+                    or "(empty response)"
                 )
-                src_html = format_expandable_sources(sources or [])
-                parts = [p for p in (thought_html, body_html, src_html) if p]
-                combined_html = "\n\n".join(parts)
 
                 if self.status_msg is not None and hasattr(self.status_msg, "edit_text"):
                     chunks = split_telegram_message(combined_html)
@@ -709,15 +795,25 @@ class TelegramControlCentre:
                         for idx, extra_chunk in enumerate(chunks[1:], start=1):
                             rm = reply_markup if idx == len(chunks) - 1 else None
                             await tg._send_safe_text(
-                                reply_target, extra_chunk, reply_markup=rm, already_html=True
+                                reply_target,
+                                extra_chunk,
+                                reply_markup=rm,
+                                already_html=True,
+                                quote_user=False,
                             )
                 else:
                     chunks = split_telegram_message(combined_html)
                     for idx, chunk in enumerate(chunks):
                         rm = reply_markup if idx == len(chunks) - 1 else None
                         await tg._send_safe_text(
-                            reply_target, chunk, reply_markup=rm, already_html=True
+                            reply_target,
+                            chunk,
+                            reply_markup=rm,
+                            already_html=True,
+                            quote_user=False,
                         )
+
+            finish = finalize
 
         return _LiveThoughtBubble()
 
@@ -760,6 +856,154 @@ class TelegramControlCentre:
         )
         await self._send_task_result(
             update.effective_message, task, result, thought_bubble=bubble
+        )
+
+    async def handle_experts(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        """Browse, inspect, recommend, and run WorkBuddy-style Teams of Experts."""
+        if not await self._guard_owner(update):
+            return
+        args = context.args or []
+        sub = args[0].lower() if args else "list"
+        mgr = self.orchestrator.expert_teams
+
+        if sub == "list":
+            teams = mgr.list_teams()
+            lines = [f"**Teams of Experts ({len(teams)}):**"]
+            for t in teams:
+                wf_names = ", ".join(w.workflow_id for w in t.workflows)
+                lines.append(
+                    f"• `{t.team_id}` — **{t.display_name}** (`{t.category_id}`, {len(t.members)} roles)\n"
+                    f"  {t.description}\n"
+                    f"  Workflows: `{wf_names}` | Try: `/experts info {t.team_id}`"
+                )
+            lines.append("\nRun a team: `/experts run <team_id> <objective>`")
+            await self._send_safe_text(update.effective_message, "\n".join(lines))
+            return
+
+        if sub == "info":
+            if len(args) < 2:
+                await self._send_safe_text(
+                    update.effective_message, "Usage: `/experts info <team_id>`"
+                )
+                return
+            pkg = mgr.get_team(args[1])
+            if pkg is None:
+                await self._send_safe_text(
+                    update.effective_message, f"Unknown Expert Team `{args[1]}`."
+                )
+                return
+            roster = "\n".join(
+                f"- `{m.member_id}` ({m.role}) — **{m.name}**, {m.profession}: {m.responsibility}"
+                for m in pkg.members
+            )
+            wfs = "\n".join(
+                f"- `{w.workflow_id}` ({w.name}): "
+                + " -> ".join(f"{p.name} [{p.mode}]" for p in w.phases)
+                for w in pkg.workflows
+            )
+            prompts = "\n".join(f"- `{qp}`" for qp in pkg.quick_prompts)
+            text = (
+                f"**{pkg.display_name}** (`{pkg.team_id}` · `{pkg.category_id}`)\n"
+                f"{pkg.description}\n"
+                f"Tags: {', '.join(pkg.tags)}\n\n"
+                f"**Roster ({len(pkg.members)}):**\n{roster}\n\n"
+                f"**SOP Workflows:**\n{wfs}\n\n"
+                f"**Quick Prompts:**\n{prompts}\n\n"
+                f"Run: `/experts run {pkg.team_id} <objective>`"
+            )
+            await self._send_safe_text(update.effective_message, text)
+            return
+
+        if sub == "recommend":
+            intent = " ".join(args[1:]).strip()
+            if not intent:
+                await self._send_safe_text(
+                    update.effective_message, "Usage: `/experts recommend <objective>`"
+                )
+                return
+            rec = mgr.recommend_teams(intent=intent, limit=3)
+            recs = rec.get("recommendations") or []
+            if not recs:
+                await self._send_safe_text(
+                    update.effective_message, "No matching Expert Teams found."
+                )
+                return
+            lines = ["**Recommended Expert Teams:**"]
+            for r in recs:
+                lines.append(
+                    f"• `{r['team_id']}` — **{r['display_name']}** (`{r['category_id']}`)\n"
+                    f"  {r['description']}\n"
+                    f"  Run: `/experts run {r['team_id']} {intent[:80]}`"
+                )
+            await self._send_safe_text(update.effective_message, "\n".join(lines))
+            return
+
+        if sub == "runs":
+            team_filter = args[1] if len(args) > 1 else None
+            runs = mgr.list_runs(team_id=team_filter, limit=8)
+            if not runs:
+                await self._send_safe_text(
+                    update.effective_message, "No Expert Team runs recorded yet."
+                )
+                return
+            lines = ["**Recent Expert Team Runs:**"]
+            for r in runs:
+                lines.append(
+                    f"• `{r['run_id']}` | `{r['team_id']}` (`{r['workflow_id']}`) — "
+                    f"`{r['status']}` · {r['total_tokens']} tokens\n"
+                    f"  {str(r['objective'])[:90]}"
+                )
+            await self._send_safe_text(update.effective_message, "\n".join(lines))
+            return
+
+        if sub == "run":
+            if len(args) < 3:
+                await self._send_safe_text(
+                    update.effective_message,
+                    "Usage: `/experts run <team_id> [--workflow <wf_id>] <objective>`",
+                )
+                return
+            team_id = args[1]
+            rest = args[2:]
+            workflow_id = None
+            if len(rest) >= 2 and rest[0] in ("--workflow", "-w"):
+                workflow_id = rest[1]
+                rest = rest[2:]
+            objective = " ".join(rest).strip()
+            if not objective:
+                await self._send_safe_text(
+                    update.effective_message,
+                    "Usage: `/experts run <team_id> [--workflow <wf_id>] <objective>`",
+                )
+                return
+
+            bubble = self._create_thought_bubble(
+                update.effective_message,
+                initial_label=f"Summoning Expert Team `{team_id}`...",
+            )
+            await bubble.start()
+            task, result = await self.orchestrator.run_expert_team_task(
+                team_id=team_id,
+                objective=objective,
+                workflow_id=workflow_id,
+                user_id=update.effective_user.id if update.effective_user else None,
+                progress_callback=bubble.push_step,
+            )
+            await self._send_task_result(
+                update.effective_message, task, result, thought_bubble=bubble
+            )
+            return
+
+        await self._send_safe_text(
+            update.effective_message,
+            "Usage:\n"
+            "/experts list\n"
+            "/experts info `<team_id>`\n"
+            "/experts recommend `<objective>`\n"
+            "/experts run `<team_id>` `[--workflow <wf_id>]` `<objective>`\n"
+            "/experts runs `[team_id]`",
         )
 
     async def handle_memory(
@@ -2073,7 +2317,7 @@ class TelegramControlCentre:
                 effective_inst = f"[Response style: deep, thorough analysis]\n{instruction}"
 
         bubble = self._create_thought_bubble(
-            reply_target, initial_label=f"{agent_name.upper()} is thinking..."
+            reply_target, initial_label="Working on your request"
         )
         await bubble.start()
 
@@ -2098,6 +2342,7 @@ class TelegramControlCentre:
         app.add_handler(CommandHandler("switch", self.handle_switch))
         app.add_handler(CommandHandler("task", self.handle_task))
         app.add_handler(CommandHandler("team", self.handle_team))
+        app.add_handler(CommandHandler("experts", self.handle_experts))
         app.add_handler(CommandHandler("meeting", self.handle_meeting))
         app.add_handler(CommandHandler("bots", self.handle_bots))
         app.add_handler(CommandHandler("discover", self.handle_discover))
@@ -2136,6 +2381,7 @@ class TelegramControlCentre:
             BotCommand("start", "Interactive dashboard & quick actions"),
             BotCommand("agents", "View & switch Manager / specialists"),
             BotCommand("team", "Assemble dynamic team for an objective"),
+            BotCommand("experts", "Browse and run Teams of Experts"),
             BotCommand("meeting", "Run multi-round meeting & critique"),
             BotCommand("status", "System, polyglot runtimes & tasks"),
             BotCommand("budget", "View or adjust per-task token budget"),

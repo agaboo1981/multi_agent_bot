@@ -431,6 +431,35 @@ class DatabaseManager:
                 updated_at TEXT NOT NULL
             );
             """,
+            """
+            CREATE TABLE IF NOT EXISTS expert_teams (
+                team_id TEXT PRIMARY KEY,
+                package_json TEXT NOT NULL,
+                source TEXT NOT NULL DEFAULT 'custom',
+                enabled INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS expert_team_runs (
+                run_id TEXT PRIMARY KEY,
+                team_id TEXT NOT NULL,
+                workflow_id TEXT NOT NULL,
+                project_slug TEXT NOT NULL,
+                objective TEXT NOT NULL,
+                status TEXT NOT NULL,
+                phases_json TEXT NOT NULL DEFAULT '[]',
+                final_summary TEXT NOT NULL DEFAULT '',
+                total_tokens INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                completed_at TEXT
+            );
+            """,
+            """
+            CREATE INDEX IF NOT EXISTS idx_expert_team_runs_team
+                ON expert_team_runs(team_id, created_at DESC);
+            """,
         ]
         with self.transaction() as conn:
             for stmt in ddl_statements:

@@ -21,6 +21,11 @@ from multi_agent_system.core.agent_factory import AgentFactory
 from multi_agent_system.core.agent_registry import AgentRegistry
 from multi_agent_system.core.ai_discovery import AIDiscoveryService
 from multi_agent_system.core.collaboration import CollaborationEngine
+from multi_agent_system.core.expert_teams import (
+    ExpertTeamManager,
+    ExpertTeamPackage,
+    validate_expert_team_package,
+)
 from multi_agent_system.core.model_gateway import ModelGateway
 from multi_agent_system.core.permissions import (
     SENSITIVE_OPERATION_CATEGORIES,
@@ -150,6 +155,14 @@ class Orchestrator:
             db=db,
             registry=self.registry,
             cortex=self.cortex,
+            invoke_agent_fn=self._invoke_any_agent,
+        )
+        self.expert_teams = ExpertTeamManager(
+            settings=settings,
+            db=db,
+            registry=self.registry,
+            skills=self.skills,
+            collaboration=self.collaboration,
             invoke_agent_fn=self._invoke_any_agent,
         )
 
@@ -846,6 +859,99 @@ class Orchestrator:
                 }
             )
 
+        async def _list_expert_teams_handler(args: dict[str, Any], ctx: ExecutionContext) -> str:
+            teams = self.expert_teams.list_teams()
+            return json.dumps(
+                {
+                    "count": len(teams),
+                    "teams": [
+                        {
+                            "team_id": t.team_id,
+                            "display_name": t.display_name,
+                            "category_id": t.category_id,
+                            "description": t.description,
+                            "lead_agent_id": t.lead_agent_id,
+                            "member_count": len(t.members),
+                            "workflows": [w.workflow_id for w in t.workflows],
+                            "source": t.source,
+                        }
+                        for t in teams
+                    ],
+                },
+                indent=2,
+            )
+
+        async def _inspect_expert_team_handler(args: dict[str, Any], ctx: ExecutionContext) -> str:
+            tid = str(args.get("team_id", "")).strip()
+            pkg = self.expert_teams.get_team(tid)
+            if pkg is None:
+                return json.dumps({"error": f"Expert Team '{tid}' not found."})
+            return json.dumps(pkg.to_dict(), indent=2)
+
+        async def _recommend_expert_team_handler(args: dict[str, Any], ctx: ExecutionContext) -> str:
+            intent = str(args.get("intent", "")).strip()
+            limit = int(args.get("limit") or 3)
+            active_team = args.get("active_team_id")
+            return json.dumps(
+                self.expert_teams.recommend_teams(
+                    intent=intent,
+                    limit=limit,
+                    active_team_id=str(active_team) if active_team else None,
+                ),
+                indent=2,
+            )
+
+        async def _run_expert_team_handler(args: dict[str, Any], ctx: ExecutionContext) -> str:
+            tid = str(args.get("team_id", "")).strip()
+            objective = str(args.get("objective", "")).strip()
+            wf_id = args.get("workflow_id")
+            proj = args.get("project_slug")
+            allow_fast = bool(args.get("allow_fast_path", True))
+            try:
+                run_res = await self.expert_teams.run_team_workflow(
+                    team_id=tid,
+                    objective=objective,
+                    ctx=ctx,
+                    workflow_id=str(wf_id) if wf_id else None,
+                    project_slug=str(proj) if proj else None,
+                    allow_fast_path=allow_fast,
+                )
+            except Exception as exc:
+                return json.dumps({"success": False, "error": str(exc)})
+            return json.dumps(
+                {
+                    "run_id": run_res.run_id,
+                    "team_id": run_res.team_id,
+                    "workflow_id": run_res.workflow_id,
+                    "fast_path_member": run_res.fast_path_member,
+                    "project_slug": run_res.project_slug,
+                    "success": run_res.success,
+                    "total_tokens": run_res.total_tokens,
+                    "errors": run_res.errors,
+                    "final_summary": run_res.final_summary,
+                },
+                indent=2,
+            )
+
+        async def _create_expert_team_handler(args: dict[str, Any], ctx: ExecutionContext) -> str:
+            raw_pkg = args.get("package") or args
+            if not isinstance(raw_pkg, dict):
+                return json.dumps({"success": False, "error": "package must be an object."})
+            try:
+                pkg = ExpertTeamPackage.from_dict(raw_pkg)
+                export_disk = bool(args.get("export_to_disk", False))
+                saved, report = self.expert_teams.create_custom_team(pkg, export_to_disk=export_disk)
+            except Exception as exc:
+                return json.dumps({"success": False, "error": str(exc)})
+            return json.dumps(
+                {
+                    "success": True,
+                    "team_id": saved.team_id,
+                    "warnings": report.warnings,
+                },
+                indent=2,
+            )
+
         bindings = [
             ToolBinding(
                 definition=ToolDefinition(
@@ -1398,6 +1504,75 @@ class Orchestrator:
                 ),
                 handler=_request_approval_handler,
             ),
+            ToolBinding(
+                definition=ToolDefinition(
+                    name="list_expert_teams",
+                    description="List all available curated and custom WorkBuddy-style Teams of Experts and their workflows.",
+                    parameters_schema={"type": "object", "properties": {}},
+                ),
+                handler=_list_expert_teams_handler,
+            ),
+            ToolBinding(
+                definition=ToolDefinition(
+                    name="inspect_expert_team",
+                    description="Inspect the full manifest, Lead, specialist roster, SOP workflows, and direct routes of an Expert Team.",
+                    parameters_schema={
+                        "type": "object",
+                        "properties": {"team_id": {"type": "string"}},
+                        "required": ["team_id"],
+                    },
+                ),
+                handler=_inspect_expert_team_handler,
+            ),
+            ToolBinding(
+                definition=ToolDefinition(
+                    name="recommend_expert_team",
+                    description="Recommend the top 1-3 Teams of Experts matching a user objective, respecting any active team.",
+                    parameters_schema={
+                        "type": "object",
+                        "properties": {
+                            "intent": {"type": "string"},
+                            "limit": {"type": "integer"},
+                            "active_team_id": {"type": "string"},
+                        },
+                        "required": ["intent"],
+                    },
+                ),
+                handler=_recommend_expert_team_handler,
+            ),
+            ToolBinding(
+                definition=ToolDefinition(
+                    name="run_expert_team",
+                    description="Summon and run a curated Team of Experts using its Hub-and-Spoke phased SOP workflow or single-agent fast-path.",
+                    parameters_schema={
+                        "type": "object",
+                        "properties": {
+                            "team_id": {"type": "string"},
+                            "objective": {"type": "string"},
+                            "workflow_id": {"type": "string"},
+                            "project_slug": {"type": "string"},
+                            "allow_fast_path": {"type": "boolean"},
+                        },
+                        "required": ["team_id", "objective"],
+                    },
+                ),
+                handler=_run_expert_team_handler,
+            ),
+            ToolBinding(
+                definition=ToolDefinition(
+                    name="create_expert_team",
+                    description="Validate and persist a new custom Team of Experts package into SQLite (and optionally disk).",
+                    parameters_schema={
+                        "type": "object",
+                        "properties": {
+                            "package": {"type": "object"},
+                            "export_to_disk": {"type": "boolean"},
+                        },
+                        "required": ["package"],
+                    },
+                ),
+                handler=_create_expert_team_handler,
+            ),
         ]
         return {b.definition.name: b for b in bindings}
 
@@ -1765,6 +1940,132 @@ class Orchestrator:
                     task_id=task.task_id,
                     success=False,
                     summary=f"Organisation task failed: {safe_err}",
+                    error=safe_err,
+                ),
+            )
+
+    async def run_expert_team_task(
+        self,
+        team_id: str,
+        objective: str,
+        workflow_id: str | None = None,
+        user_id: int | None = None,
+        session_id: str = "telegram_expert_team",
+        project_slug: str | None = None,
+        allow_fast_path: bool = True,
+        progress_callback: Callable[[str], Awaitable[None]] | None = None,
+    ) -> tuple[TaskRecord, AgentExecutionResult]:
+        """Run a tracked task using a curated or custom Team of Experts SOP."""
+        pkg = self.expert_teams.get_team(team_id)
+        if pkg is None:
+            task = self.tasks.create_task(
+                user_instruction=f"[EXPERT_TEAM:{team_id}] {objective}",
+                assigned_agent="manager",
+                budget_limit=self.settings.default_task_token_budget,
+            )
+            err = f"Unknown Expert Team '{team_id}'."
+            self.tasks.update_status(task.task_id, TaskStatus.FAILED, error=err)
+            return (
+                self.tasks.get_task(task.task_id) or task,
+                AgentExecutionResult(
+                    agent_name=team_id,
+                    task_id=task.task_id,
+                    success=False,
+                    summary=err,
+                    error=err,
+                ),
+            )
+
+        task = self.tasks.create_task(
+            user_instruction=f"[EXPERT_TEAM:{pkg.team_id}] {objective}",
+            assigned_agent=pkg.lead_agent_id,
+            budget_limit=self.settings.default_task_token_budget,
+        )
+        self.tasks.update_status(task.task_id, TaskStatus.RUNNING)
+        proj_slug = slugify(project_slug or pkg.team_id)
+        ctx = ExecutionContext(
+            task_id=task.task_id,
+            session_id=session_id,
+            user_id=user_id,
+            project_slug=proj_slug,
+            delegation_depth=0,
+            call_stack=["manager"],
+            agent_call_count=1,
+            progress_callback=progress_callback,
+        )
+
+        async def _expert_pipeline() -> AgentExecutionResult:
+            run_res = await self.expert_teams.run_team_workflow(
+                team_id=pkg.team_id,
+                objective=objective,
+                ctx=ctx,
+                workflow_id=workflow_id,
+                project_slug=proj_slug,
+                allow_fast_path=allow_fast_path,
+            )
+            return AgentExecutionResult(
+                agent_name=pkg.lead_agent_id,
+                task_id=task.task_id,
+                success=run_res.success,
+                summary=run_res.final_summary,
+                data={
+                    "run_id": run_res.run_id,
+                    "team_id": run_res.team_id,
+                    "workflow_id": run_res.workflow_id,
+                    "fast_path_member": run_res.fast_path_member,
+                    "project_slug": run_res.project_slug,
+                    "phases": run_res.phases,
+                },
+                sources=list(ctx.sources),
+                artifacts=list(ctx.artifacts),
+                token_usage=TokenUsage(total_tokens=run_res.total_tokens),
+                error="; ".join(run_res.errors) if (not run_res.success and run_res.errors) else None,
+            )
+
+        async_task = asyncio.create_task(
+            asyncio.wait_for(_expert_pipeline(), timeout=self.settings.task_timeout_seconds)
+        )
+        self.tasks.register_asyncio_task(task.task_id, async_task)
+        try:
+            result = await async_task
+            status = TaskStatus.COMPLETED if result.success else TaskStatus.FAILED
+            final_task = (
+                self.tasks.update_status(
+                    task.task_id,
+                    status,
+                    error=result.error,
+                    results={
+                        "summary": result.summary,
+                        "sources": result.sources,
+                        "artifacts": result.artifacts,
+                        "fallback_notices": result.fallback_notices,
+                    },
+                )
+                or task
+            )
+            return final_task, result
+        except asyncio.CancelledError:
+            self.tasks.update_status(task.task_id, TaskStatus.CANCELLED)
+            return (
+                self.tasks.get_task(task.task_id) or task,
+                AgentExecutionResult(
+                    agent_name=pkg.lead_agent_id,
+                    task_id=task.task_id,
+                    success=False,
+                    summary="Expert Team task cancelled.",
+                    error="Cancelled",
+                ),
+            )
+        except Exception as exc:
+            safe_err = self.secrets.redact(str(exc))
+            self.tasks.update_status(task.task_id, TaskStatus.FAILED, error=safe_err)
+            return (
+                self.tasks.get_task(task.task_id) or task,
+                AgentExecutionResult(
+                    agent_name=pkg.lead_agent_id,
+                    task_id=task.task_id,
+                    success=False,
+                    summary=f"Expert Team task failed: {safe_err}",
                     error=safe_err,
                 ),
             )

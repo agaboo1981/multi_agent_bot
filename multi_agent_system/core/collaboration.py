@@ -237,7 +237,7 @@ class CollaborationEngine:
 
         if ctx.progress_callback:
             await ctx.progress_callback(
-                f"Convening meeting ({len(participants)} specialists) on: {topic[:80]}"
+                f"Convening meeting ({len(participants)} specialists)"
             )
 
         # Round 1: Domain Proposals

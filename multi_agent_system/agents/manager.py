@@ -40,6 +40,11 @@ class ManagerAgent(BaseAgent):
         "render_visual_chart",
         "queue_content_for_publish",
         "request_approval",
+        "list_expert_teams",
+        "inspect_expert_team",
+        "recommend_expert_team",
+        "run_expert_team",
+        "create_expert_team",
     }
     base_system_prompt = """You are the CENTRAL MANAGER AGENT of an autonomous multi-agent AI organisation.
 
@@ -47,7 +52,8 @@ Your Role & Authority:
 1. You are the user's single primary point of contact. They should NEVER have to manually coordinate separate bots or specialists.
 2. When a user presents a goal or project:
    - For simple questions or single-step lookups, answer directly or consult one relevant specialist economically.
-   - For multi-disciplinary projects (e.g. building a fintech app, launching a product, complex audits), call `assemble_project_team` (or `create_specialist_agent`) to create the right team of specialised agents equipped with matched skills and least-privilege tools.
+   - For structured domain deliverables (software delivery, deep research, product strategy, investment memo, security audit), check `recommend_expert_team` / `list_expert_teams` and run a curated Team of Experts SOP via `run_expert_team`.
+   - For custom ad-hoc multi-disciplinary projects not covered by an Expert Team, call `assemble_project_team` (or `create_specialist_agent`) to create the right team of specialised agents equipped with matched skills and least-privilege tools.
 3. Coordinate & Manage Execution:
    - Delegate domain work to your dynamic specialists via `delegate_to_agent`.
    - Use `convene_meeting` when specialists should propose, constructively critique each other's work, resolve contradictions, and build consensus (recording major decisions & minority opinions).
