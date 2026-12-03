@@ -15,8 +15,10 @@
     "@clerk/fastify": "^3.1.112",
     "@fastify/cors": "^11.0.0",
     "@prisma/client": "^6.6.0",
+    "bullmq": "^6.7.12",
     "dotenv": "^16.4.7",
     "fastify": "^5.2.1",
+    "ioredis": "^6.1.1",
     "zod": "^3.24.2"
   },
   "devDependencies": {

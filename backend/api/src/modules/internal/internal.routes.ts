@@ -3,6 +3,7 @@ import type { FastifyInstance, preHandlerHookHandler } from "fastify";
 import { z } from "zod";
 import { getOnboardingState } from "../onboarding/onboarding.service.js";
 import { getStructuredProfile } from "../profile/profile.service.js";
+import { serializeMemoryItem } from "../memory/memory.service.js";
 
 const paramsSchema = z.object({
   userId: z.string().uuid(),
@@ -51,13 +52,28 @@ export function registerInternalRoutes(
         email: membership.user.email,
       };
 
-      const [profile, onboardingState, memorySettings] = await Promise.all([
+      const [profile, onboardingState, memorySettings, rawMemories] = await Promise.all([
         getStructuredProfile(prisma, authContext),
         getOnboardingState(prisma, authContext),
         prisma.userMemorySettings.findUnique({
           where: { userId: authContext.userId },
         }),
+        prisma.memoryItem.findMany({
+          where: {
+            userId: authContext.userId,
+            workspaceId: authContext.workspaceId,
+            deletedAt: null,
+            status: { in: ["confirmed", "inferred"] },
+          },
+          orderBy: [{ updatedAt: "desc" }],
+          take: 25,
+        }),
       ]);
+
+      // Exclude high-sensitivity inferred memories until explicitly confirmed by the user
+      const safeMemories = rawMemories
+        .filter((m) => !(m.sensitivity === "high" && m.status !== "confirmed"))
+        .map(serializeMemoryItem);
 
       return {
         user: profile.user,
@@ -75,6 +91,7 @@ export function registerInternalRoutes(
           missingRequiredKeys: onboardingState.progress.missingRequiredKeys,
         },
         domains: profile.domains,
+        memories: safeMemories,
         memorySettings: memorySettings
           ? {
               automaticMemoryEnabled: memorySettings.automaticMemoryEnabled,

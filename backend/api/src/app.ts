@@ -1,6 +1,7 @@
 import { clerkPlugin } from "@clerk/fastify";
 import cors from "@fastify/cors";
 import type { PrismaClient } from "@prisma/client";
+import type { Queue } from "bullmq";
 import Fastify, { type FastifyInstance } from "fastify";
 import { ZodError } from "zod";
 import { getPrismaClient } from "./infrastructure/prisma.js";
@@ -12,6 +13,11 @@ import {
 import { registerAuthRoutes } from "./modules/auth/auth.routes.js";
 import { createInternalAuthGuard } from "./modules/internal/internal-auth.guard.js";
 import { registerInternalRoutes } from "./modules/internal/internal.routes.js";
+import {
+  createMemoryQueue,
+  type ConversationMemoryJobData,
+} from "./modules/memory/memory.queue.js";
+import { registerMemoryRoutes } from "./modules/memory/memory.routes.js";
 import { registerOnboardingRoutes } from "./modules/onboarding/onboarding.routes.js";
 import { registerProfileRoutes } from "./modules/profile/profile.routes.js";
 import { AppError } from "./shared/errors.js";
@@ -20,6 +26,7 @@ export interface BuildAppOptions {
   prisma?: PrismaClient;
   clerkAuthResolver?: ClerkAuthResolver;
   internalServiceSecret?: string;
+  memoryQueue?: Queue<ConversationMemoryJobData>;
 }
 
 export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyInstance> {
@@ -79,9 +86,19 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     options.internalServiceSecret ?? process.env.INTERNAL_SERVICE_SECRET
   );
 
+  const memoryQueue =
+    options.memoryQueue ??
+    (process.env.REDIS_URL ? createMemoryQueue(process.env.REDIS_URL) : undefined);
+  if (memoryQueue) {
+    app.addHook("onClose", async () => {
+      await memoryQueue.close();
+    });
+  }
+
   registerAuthRoutes(app, prisma, authenticate);
   registerOnboardingRoutes(app, prisma, authenticate);
   registerProfileRoutes(app, prisma, authenticate);
+  registerMemoryRoutes(app, prisma, authenticate, memoryQueue);
   registerInternalRoutes(app, prisma, authenticateInternal);
 
   return app;

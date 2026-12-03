@@ -38,6 +38,7 @@ class UserTwinContext:
     answered_question_keys: list[str] = field(default_factory=list)
     missing_required_keys: list[str] = field(default_factory=list)
     domains: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    memories: list[dict[str, Any]] = field(default_factory=list)
     memory_settings: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
@@ -50,6 +51,9 @@ class UserTwinContext:
             items = raw_domains.get(key)
             domains[key] = list(items) if isinstance(items, list) else []
 
+        raw_memories = payload.get("memories")
+        memories = list(raw_memories) if isinstance(raw_memories, list) else []
+
         return cls(
             user_id=str(user.get("id") or ""),
             workspace_id=str(payload.get("workspaceId") or ""),
@@ -58,6 +62,7 @@ class UserTwinContext:
             answered_question_keys=list(onboarding.get("answeredQuestionKeys") or []),
             missing_required_keys=list(onboarding.get("missingRequiredKeys") or []),
             domains=domains,
+            memories=memories,
             memory_settings=dict(payload.get("memorySettings") or {}),
         )
 
@@ -131,6 +136,23 @@ def format_user_twin_context(ctx: UserTwinContext) -> str:
             "- No structured onboarding profile facts yet; infer carefully from the conversation "
             "and offer helpful defaults."
         )
+
+    active_memories = [
+        m
+        for m in ctx.memories
+        if isinstance(m, dict)
+        and m.get("status") != "superseded"
+        and str(m.get("content", "")).strip()
+    ]
+    if active_memories:
+        lines.append("### Relevant Conversation Memories")
+        for mem in active_memories[:12]:
+            cat = str(mem.get("category") or "episodic")
+            proj = mem.get("projectSlug") or mem.get("project_slug")
+            scope_tag = f"{cat}:{proj}" if proj else cat
+            title = str(mem.get("title") or "note")
+            content = str(mem.get("content") or "").strip()[:400]
+            lines.append(f"- [{scope_tag}] **{title}:** {content}")
 
     return "\n".join(lines)
 
