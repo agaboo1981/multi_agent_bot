@@ -12,8 +12,8 @@
     "prisma:migrate": "prisma migrate dev"
   },
   "dependencies": {
+    "@clerk/fastify": "^3.1.112",
     "@fastify/cors": "^11.0.0",
-    "@fastify/jwt": "^9.0.4",
     "@prisma/client": "^6.6.0",
     "dotenv": "^16.4.7",
     "fastify": "^5.2.1",

@@ -1,9 +1,14 @@
+import { clerkPlugin } from "@clerk/fastify";
 import cors from "@fastify/cors";
-import jwt from "@fastify/jwt";
 import type { PrismaClient } from "@prisma/client";
 import Fastify, { type FastifyInstance } from "fastify";
 import { ZodError } from "zod";
 import { getPrismaClient } from "./infrastructure/prisma.js";
+import {
+  createAuthGuard,
+  defaultClerkAuthResolver,
+  type ClerkAuthResolver,
+} from "./modules/auth/auth.guard.js";
 import { registerAuthRoutes } from "./modules/auth/auth.routes.js";
 import { registerOnboardingRoutes } from "./modules/onboarding/onboarding.routes.js";
 import { registerProfileRoutes } from "./modules/profile/profile.routes.js";
@@ -11,20 +16,28 @@ import { AppError } from "./shared/errors.js";
 
 export interface BuildAppOptions {
   prisma?: PrismaClient;
-  jwtSecret?: string;
+  clerkAuthResolver?: ClerkAuthResolver;
 }
 
 export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyInstance> {
   const prisma = options.prisma ?? getPrismaClient();
-  const jwtSecret = options.jwtSecret ?? process.env.JWT_SECRET;
-  if (!jwtSecret || jwtSecret.length < 32) {
-    throw new Error("JWT_SECRET environment variable must be at least 32 characters.");
-  }
-
   const app = Fastify({ logger: false });
 
   await app.register(cors, { origin: true });
-  await app.register(jwt, { secret: jwtSecret });
+
+  if (!options.clerkAuthResolver) {
+    const publishableKey = process.env.CLERK_PUBLISHABLE_KEY;
+    const secretKey = process.env.CLERK_SECRET_KEY;
+    if (!publishableKey || !secretKey) {
+      throw new Error(
+        "CLERK_PUBLISHABLE_KEY and CLERK_SECRET_KEY environment variables are required."
+      );
+    }
+    await app.register(clerkPlugin, {
+      publishableKey,
+      secretKey,
+    });
+  }
 
   app.setErrorHandler((err, _request, reply) => {
     if (err instanceof AppError) {
@@ -42,7 +55,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     }
     const statusCode =
       typeof (err as { statusCode?: unknown }).statusCode === "number"
-        ? ((err as { statusCode: number }).statusCode)
+        ? (err as { statusCode: number }).statusCode
         : 500;
     return reply.code(statusCode).send({
       error: statusCode >= 500 ? "internal_error" : "bad_request",
@@ -55,9 +68,14 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     return { status: "ok" };
   });
 
-  registerAuthRoutes(app, prisma);
-  registerOnboardingRoutes(app, prisma);
-  registerProfileRoutes(app, prisma);
+  const authenticate = createAuthGuard(
+    prisma,
+    options.clerkAuthResolver ?? defaultClerkAuthResolver
+  );
+
+  registerAuthRoutes(app, prisma, authenticate);
+  registerOnboardingRoutes(app, prisma, authenticate);
+  registerProfileRoutes(app, prisma, authenticate);
 
   return app;
 }

@@ -1,7 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, preHandlerHookHandler } from "fastify";
 import { z } from "zod";
-import { createAuthGuard } from "../auth/auth.guard.js";
 import { getStructuredProfile } from "../profile/profile.service.js";
 import {
   completeOnboarding,
@@ -27,8 +26,11 @@ const completeSchema = z
   })
   .optional();
 
-export function registerOnboardingRoutes(app: FastifyInstance, prisma: PrismaClient): void {
-  const authenticate = createAuthGuard(prisma);
+export function registerOnboardingRoutes(
+  app: FastifyInstance,
+  prisma: PrismaClient,
+  authenticate: preHandlerHookHandler
+): void {
 
   app.get("/api/v1/onboarding", { preHandler: authenticate }, async (request) => {
     return getOnboardingState(prisma, request.authContext!);

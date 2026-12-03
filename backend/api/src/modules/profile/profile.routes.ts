@@ -1,7 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, preHandlerHookHandler } from "fastify";
 import { z } from "zod";
-import { createAuthGuard } from "../auth/auth.guard.js";
 import { getStructuredProfile, updateProfile } from "./profile.service.js";
 
 const domainEnum = z.enum([
@@ -36,8 +35,11 @@ const patchProfileSchema = z
     message: "Provide displayName or at least one fact to update.",
   });
 
-export function registerProfileRoutes(app: FastifyInstance, prisma: PrismaClient): void {
-  const authenticate = createAuthGuard(prisma);
+export function registerProfileRoutes(
+  app: FastifyInstance,
+  prisma: PrismaClient,
+  authenticate: preHandlerHookHandler
+): void {
 
   app.get("/api/v1/profile", { preHandler: authenticate }, async (request) => {
     const query = request.query as { includeHistory?: string };

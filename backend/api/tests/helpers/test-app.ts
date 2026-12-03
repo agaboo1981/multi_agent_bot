@@ -1,11 +1,43 @@
 import "dotenv/config";
 import { PrismaClient } from "@prisma/client";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import { buildApp } from "../../src/app.js";
 
 export interface TestContext {
   prisma: PrismaClient;
   app: FastifyInstance;
+}
+
+export interface TestClerkPayload {
+  clerkUserId: string;
+  email?: string | null;
+  displayName?: string | null;
+}
+
+export function createTestClerkToken(payload: TestClerkPayload): string {
+  return Buffer.from(JSON.stringify(payload), "utf-8").toString("base64url");
+}
+
+function testClerkResolver(request: FastifyRequest): TestClerkPayload | null {
+  const header = request.headers.authorization;
+  if (!header || !header.startsWith("Bearer ")) {
+    return null;
+  }
+  const raw = header.slice("Bearer ".length).trim();
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(raw, "base64url").toString("utf-8")) as Partial<TestClerkPayload>;
+    if (!parsed.clerkUserId || typeof parsed.clerkUserId !== "string") {
+      return null;
+    }
+    return {
+      clerkUserId: parsed.clerkUserId,
+      email: parsed.email ?? null,
+      displayName: parsed.displayName ?? null,
+    };
+  } catch {
+    return null;
+  }
 }
 
 export function createTestPrisma(): PrismaClient {
@@ -41,7 +73,7 @@ export async function setupTestApp(): Promise<TestContext> {
   await resetDatabase(prisma);
   const app = await buildApp({
     prisma,
-    jwtSecret: process.env.JWT_SECRET || "test-jwt-secret-must-be-at-least-32-chars",
+    clerkAuthResolver: testClerkResolver,
   });
   return { prisma, app };
 }
@@ -50,20 +82,22 @@ export async function registerTestUser(
   app: FastifyInstance,
   email: string,
   displayName: string,
-  password = "StrongPassword123!"
-): Promise<{ token: string; userId: string; workspaceId: string }> {
+  clerkUserId = `user_clerk_${email.replace(/[^a-zA-Z0-9]/g, "_")}`
+): Promise<{ token: string; userId: string; clerkUserId: string; workspaceId: string }> {
+  const token = createTestClerkToken({ clerkUserId, email, displayName });
   const res = await app.inject({
-    method: "POST",
-    url: "/api/v1/auth/register",
-    payload: { email, displayName, password },
+    method: "GET",
+    url: "/api/v1/auth/me",
+    headers: { authorization: `Bearer ${token}` },
   });
-  if (res.statusCode !== 201) {
-    throw new Error(`Failed registering test user: ${res.statusCode} ${res.body}`);
+  if (res.statusCode !== 200) {
+    throw new Error(`Failed provisioning test Clerk user: ${res.statusCode} ${res.body}`);
   }
   const body = res.json();
   return {
-    token: body.token,
+    token,
     userId: body.user.id,
+    clerkUserId: body.user.clerkUserId,
     workspaceId: body.workspace.id,
   };
 }

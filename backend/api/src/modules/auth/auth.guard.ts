@@ -1,18 +1,25 @@
-import type { PrismaClient } from "@prisma/client";
+import { getAuth } from "@clerk/fastify";
+import { Prisma, type PrismaClient } from "@prisma/client";
 import type { FastifyReply, FastifyRequest } from "fastify";
+import { randomUUID } from "node:crypto";
 
 export interface AuthContext {
   userId: string;
+  clerkUserId: string;
   workspaceId: string;
   role: string;
-  email: string;
+  email: string | null;
 }
 
-interface JwtPayload {
-  sub: string;
-  workspaceId: string;
-  email: string;
+export interface ClerkIdentity {
+  clerkUserId: string;
+  email?: string | null;
+  displayName?: string | null;
 }
+
+export type ClerkAuthResolver = (
+  request: FastifyRequest
+) => Promise<ClerkIdentity | null> | ClerkIdentity | null;
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -20,33 +27,170 @@ declare module "fastify" {
   }
 }
 
-export function createAuthGuard(prisma: PrismaClient) {
+export function defaultClerkAuthResolver(request: FastifyRequest): ClerkIdentity | null {
+  const auth = getAuth(request);
+  if (!auth.isAuthenticated || !auth.userId) {
+    return null;
+  }
+  const claims = (auth.sessionClaims ?? {}) as Record<string, unknown>;
+  const email =
+    typeof claims.email === "string"
+      ? claims.email
+      : typeof claims.primary_email === "string"
+        ? claims.primary_email
+        : null;
+  const fullName =
+    typeof claims.full_name === "string"
+      ? claims.full_name
+      : typeof claims.name === "string"
+        ? claims.name
+        : typeof claims.first_name === "string"
+          ? claims.first_name
+          : null;
+
+  return {
+    clerkUserId: auth.userId,
+    email,
+    displayName: fullName,
+  };
+}
+
+function slugifyWorkspace(name: string): string {
+  const base = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 32);
+  return `${base || "workspace"}-${randomUUID().slice(0, 8)}`;
+}
+
+async function provisionLocalUserAndWorkspace(
+  prisma: PrismaClient,
+  identity: ClerkIdentity
+) {
+  const cleanEmail = identity.email?.trim().toLowerCase() || null;
+  const displayName =
+    identity.displayName?.trim() ||
+    (cleanEmail ? cleanEmail.split("@")[0] : "User");
+  const workspaceName = `${displayName}'s Workspace`;
+
+  try {
+    return await prisma.$transaction(async (tx) => {
+      const user = await tx.user.create({
+        data: {
+          clerkUserId: identity.clerkUserId,
+          email: cleanEmail,
+          displayName,
+        },
+      });
+
+      const workspace = await tx.workspace.create({
+        data: {
+          name: workspaceName,
+          slug: slugifyWorkspace(workspaceName),
+          ownerUserId: user.id,
+        },
+      });
+
+      await tx.workspaceMembership.create({
+        data: {
+          workspaceId: workspace.id,
+          userId: user.id,
+          role: "owner",
+          status: "active",
+        },
+      });
+
+      await tx.userProfile.create({
+        data: {
+          userId: user.id,
+          workspaceId: workspace.id,
+          displayName,
+          onboardingStatus: "not_started",
+        },
+      });
+
+      await tx.userMemorySettings.create({
+        data: {
+          userId: user.id,
+          workspaceId: workspace.id,
+          automaticMemoryEnabled: true,
+          askBeforeSensitive: true,
+          checkInsEnabled: true,
+          checkInFrequencyDays: 7,
+        },
+      });
+
+      return user;
+    });
+  } catch (err) {
+    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
+      const existing = await prisma.user.findUnique({
+        where: { clerkUserId: identity.clerkUserId },
+      });
+      if (existing) return existing;
+    }
+    throw err;
+  }
+}
+
+export function createAuthGuard(
+  prisma: PrismaClient,
+  resolver: ClerkAuthResolver = defaultClerkAuthResolver
+) {
   return async function authenticate(
     request: FastifyRequest,
     reply: FastifyReply
   ): Promise<void> {
-    try {
-      await request.jwtVerify();
-    } catch {
-      reply.code(401).send({ error: "unauthorized", message: "Valid bearer token required." });
+    const identity = await resolver(request);
+    if (!identity?.clerkUserId) {
+      reply.code(401).send({
+        error: "unauthorized",
+        message: "Valid Clerk authentication is required.",
+      });
       return;
     }
 
-    const payload = request.user as Partial<JwtPayload> | undefined;
-    if (!payload?.sub || !payload?.workspaceId) {
-      reply.code(401).send({ error: "unauthorized", message: "Malformed token claims." });
+    let user = await prisma.user.findUnique({
+      where: { clerkUserId: identity.clerkUserId },
+    });
+
+    if (!user) {
+      user = await provisionLocalUserAndWorkspace(prisma, identity);
+    }
+
+    if (user.status !== "active") {
+      reply.code(403).send({
+        error: "forbidden",
+        message: "User account is inactive.",
+      });
       return;
     }
 
-    // Verify active user & workspace membership in PostgreSQL (never trust raw client claims alone)
+    const headerWorkspaceId = request.headers["x-workspace-id"];
+    const requestedWorkspaceId =
+      typeof headerWorkspaceId === "string" && headerWorkspaceId.trim()
+        ? headerWorkspaceId.trim()
+        : null;
+
+    if (
+      requestedWorkspaceId &&
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestedWorkspaceId)
+    ) {
+      reply.code(403).send({
+        error: "forbidden",
+        message: "Invalid workspace identifier.",
+      });
+      return;
+    }
+
     const membership = await prisma.workspaceMembership.findFirst({
       where: {
-        userId: payload.sub,
-        workspaceId: payload.workspaceId,
+        userId: user.id,
         status: "active",
-        user: { status: "active" },
+        ...(requestedWorkspaceId ? { workspaceId: requestedWorkspaceId } : {}),
       },
-      include: { user: { select: { email: true } } },
+      orderBy: { createdAt: "asc" },
     });
 
     if (!membership) {
@@ -58,10 +202,11 @@ export function createAuthGuard(prisma: PrismaClient) {
     }
 
     request.authContext = {
-      userId: membership.userId,
+      userId: user.id,
+      clerkUserId: user.clerkUserId,
       workspaceId: membership.workspaceId,
       role: membership.role,
-      email: membership.user.email,
+      email: user.email,
     };
   };
 }
