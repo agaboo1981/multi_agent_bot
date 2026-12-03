@@ -1,0 +1,265 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum OnboardingStatus {
+  not_started
+  in_progress
+  completed
+}
+
+enum ProfileDomain {
+  identity
+  goals
+  challenges
+  behaviour
+  communication
+  interests
+  resources
+  twin_preferences
+}
+
+enum FactSource {
+  onboarding
+  conversation
+  explicit_user_update
+  imported_data
+}
+
+enum FactStatus {
+  confirmed
+  inferred
+  disputed
+  superseded
+}
+
+enum SensitivityLevel {
+  low
+  medium
+  high
+}
+
+enum MemoryCategory {
+  profile
+  episodic
+  working_context
+}
+
+model User {
+  id           String   @id @default(uuid()) @db.Uuid
+  email        String   @unique
+  passwordHash String   @map("password_hash")
+  displayName  String   @map("display_name")
+  status       String   @default("active")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  ownedWorkspaces  Workspace[]           @relation("WorkspaceOwner")
+  memberships      WorkspaceMembership[]
+  profile          UserProfile?
+  onboardingAnswers OnboardingAnswer[]
+  profileFacts     ProfileFact[]
+  memoryItems      MemoryItem[]
+  memoryEvents     MemoryEvent[]
+  memorySettings   UserMemorySettings?
+
+  @@map("users")
+}
+
+model Workspace {
+  id          String   @id @default(uuid()) @db.Uuid
+  slug        String   @unique
+  name        String
+  ownerUserId String   @map("owner_user_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  owner             User                  @relation("WorkspaceOwner", fields: [ownerUserId], references: [id], onDelete: Cascade)
+  memberships       WorkspaceMembership[]
+  userProfiles      UserProfile[]
+  onboardingAnswers OnboardingAnswer[]
+  profileFacts      ProfileFact[]
+  memoryItems       MemoryItem[]
+  memoryEvents      MemoryEvent[]
+  memorySettings    UserMemorySettings[]
+
+  @@index([ownerUserId])
+  @@map("workspaces")
+}
+
+model WorkspaceMembership {
+  id          String   @id @default(uuid()) @db.Uuid
+  workspaceId String   @map("workspace_id") @db.Uuid
+  userId      String   @map("user_id") @db.Uuid
+  role        String   @default("owner")
+  status      String   @default("active")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, userId])
+  @@index([userId])
+  @@map("workspace_memberships")
+}
+
+model UserProfile {
+  id                    String           @id @default(uuid()) @db.Uuid
+  userId                String           @unique @map("user_id") @db.Uuid
+  workspaceId           String           @map("workspace_id") @db.Uuid
+  displayName           String           @map("display_name")
+  onboardingStatus      OnboardingStatus @default(not_started) @map("onboarding_status")
+  onboardingVersionId   String?          @map("onboarding_version_id") @db.Uuid
+  onboardingCompletedAt DateTime?        @map("onboarding_completed_at")
+  summaryJson           Json             @default("{}") @map("summary_json")
+  createdAt             DateTime         @default(now()) @map("created_at")
+  updatedAt             DateTime         @updatedAt @map("updated_at")
+
+  user              User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace         Workspace          @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  onboardingVersion OnboardingVersion? @relation(fields: [onboardingVersionId], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, userId])
+  @@map("user_profiles")
+}
+
+model OnboardingVersion {
+  id            String   @id @default(uuid()) @db.Uuid
+  version       String   @unique
+  title         String
+  description   String
+  questionsJson Json     @map("questions_json")
+  isActive      Boolean  @default(true) @map("is_active")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  userProfiles UserProfile[]
+  answers      OnboardingAnswer[]
+
+  @@index([isActive])
+  @@map("onboarding_versions")
+}
+
+model OnboardingAnswer {
+  id                           String   @id @default(uuid()) @db.Uuid
+  userId                       String   @map("user_id") @db.Uuid
+  workspaceId                  String   @map("workspace_id") @db.Uuid
+  onboardingVersionId          String   @map("onboarding_version_id") @db.Uuid
+  questionKey                  String   @map("question_key")
+  rawAnswerJson                Json     @map("raw_answer_json")
+  structuredInterpretationJson Json?    @map("structured_interpretation_json")
+  skipped                      Boolean  @default(false)
+  createdAt                    DateTime @default(now()) @map("created_at")
+  updatedAt                    DateTime @updatedAt @map("updated_at")
+
+  user              User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace         Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  onboardingVersion OnboardingVersion @relation(fields: [onboardingVersionId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, onboardingVersionId, questionKey])
+  @@index([workspaceId, userId])
+  @@map("onboarding_answers")
+}
+
+model ProfileFact {
+  id             String           @id @default(uuid()) @db.Uuid
+  userId         String           @map("user_id") @db.Uuid
+  workspaceId    String           @map("workspace_id") @db.Uuid
+  domain         ProfileDomain
+  key            String
+  value          String
+  source         FactSource
+  status         FactStatus       @default(confirmed)
+  confidence     Float?
+  sensitivity    SensitivityLevel @default(low)
+  supersededById String?          @map("superseded_by_id") @db.Uuid
+  createdAt      DateTime         @default(now()) @map("created_at")
+  updatedAt      DateTime         @updatedAt @map("updated_at")
+  lastObservedAt DateTime         @default(now()) @map("last_observed_at")
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace    Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  supersededBy ProfileFact?  @relation("ProfileFactHistory", fields: [supersededById], references: [id], onDelete: SetNull)
+  supersedes   ProfileFact[] @relation("ProfileFactHistory")
+  events       MemoryEvent[]
+
+  @@index([userId, domain, status])
+  @@index([workspaceId, userId, key])
+  @@map("profile_facts")
+}
+
+model MemoryItem {
+  id             String           @id @default(uuid()) @db.Uuid
+  userId         String           @map("user_id") @db.Uuid
+  workspaceId    String           @map("workspace_id") @db.Uuid
+  projectSlug    String?          @map("project_slug")
+  category       MemoryCategory
+  title          String?
+  content        String
+  source         FactSource
+  status         FactStatus       @default(confirmed)
+  sensitivity    SensitivityLevel @default(low)
+  confidence     Float?
+  idempotencyKey String?          @map("idempotency_key")
+  supersededById String?          @map("superseded_by_id") @db.Uuid
+  metadataJson   Json             @default("{}") @map("metadata_json")
+  deletedAt      DateTime?        @map("deleted_at")
+  createdAt      DateTime         @default(now()) @map("created_at")
+  updatedAt      DateTime         @updatedAt @map("updated_at")
+  lastObservedAt DateTime         @default(now()) @map("last_observed_at")
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace    Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  supersededBy MemoryItem?   @relation("MemoryItemHistory", fields: [supersededById], references: [id], onDelete: SetNull)
+  supersedes   MemoryItem[]  @relation("MemoryItemHistory")
+  events       MemoryEvent[]
+
+  @@unique([userId, idempotencyKey])
+  @@index([userId, category, status])
+  @@index([workspaceId, projectSlug])
+  @@map("memory_items")
+}
+
+model MemoryEvent {
+  id            String   @id @default(uuid()) @db.Uuid
+  userId        String   @map("user_id") @db.Uuid
+  workspaceId   String   @map("workspace_id") @db.Uuid
+  memoryItemId  String?  @map("memory_item_id") @db.Uuid
+  profileFactId String?  @map("profile_fact_id") @db.Uuid
+  eventType     String   @map("event_type")
+  actor         String
+  detailsJson   Json     @default("{}") @map("details_json")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace   Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  memoryItem  MemoryItem?  @relation(fields: [memoryItemId], references: [id], onDelete: Cascade)
+  profileFact ProfileFact? @relation(fields: [profileFactId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([workspaceId, eventType])
+  @@map("memory_events")
+}
+
+model UserMemorySettings {
+  id                     String    @id @default(uuid()) @db.Uuid
+  userId                 String    @unique @map("user_id") @db.Uuid
+  workspaceId            String    @map("workspace_id") @db.Uuid
+  automaticMemoryEnabled Boolean   @default(true) @map("automatic_memory_enabled")
+  askBeforeSensitive     Boolean   @default(true) @map("ask_before_sensitive")
+  checkInsEnabled        Boolean   @default(true) @map("check_ins_enabled")
+  checkInFrequencyDays   Int       @default(7) @map("check_in_frequency_days")
+  lastCheckInAt          DateTime? @map("last_check_in_at")
+  createdAt              DateTime  @default(now()) @map("created_at")
+  updatedAt              DateTime  @updatedAt @map("updated_at")
+
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, userId])
+  @@map("user_memory_settings")
+}

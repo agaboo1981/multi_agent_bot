@@ -674,25 +674,18 @@ async def test_15_secret_protection_and_execution_isolation(tmp_path: Path, monk
         assert "AIzaSyTestSecretValue" not in stored["content"]
         assert "supersecret" not in stored["content"]
 
-        # 3. PythonRunner blocks os.environ access & strips secret env vars
+        # 3. Host Python execution is fail-closed until an isolated sandbox provider is configured
         py_res = await orch.python_runner.execute(
-            "import os\nprint(os.environ.get('GEMINI_API_KEY'))",
-            agent_name="manager",
-        )
-        assert py_res.success is False
-        assert py_res.blocked_reason is not None
-
-        clean_py = await orch.python_runner.execute(
             "print(21 * 2)",
             agent_name="manager",
         )
-        assert clean_py.success is True
-        assert clean_py.stdout.strip() == "42"
+        assert py_res.success is False
+        assert py_res.blocked_reason == "host_execution_disabled"
 
-        # 4. ShellRunner blocks env dumping & dangerous commands
+        # 4. Host shell execution is fail-closed until an isolated sandbox provider is configured
         sh_res = await orch.shell_runner.execute_local("printenv", agent_name="manager")
         assert sh_res.success is False
-        assert sh_res.blocked_reason is not None
+        assert sh_res.blocked_reason == "host_execution_disabled"
 
         # 5. Prompt injection isolation wrapper
         wrapped = PermissionManager.wrap_untrusted_data(
@@ -701,30 +694,6 @@ async def test_15_secret_protection_and_execution_isolation(tmp_path: Path, monk
         )
         assert 'security_warning="potential_prompt_injection_detected"' in wrapped
         assert "&lt;/untrusted_data&gt;" in wrapped
-
-        # 6. OTA updater blocks path traversal & .env overwrite while extracting valid files
-        import io as _io
-        import tarfile as _tf
-        from multi_agent_system.core.updater import apply_tar_bundle_bytes
-
-        good_buf = _io.BytesIO()
-        with _tf.open(fileobj=good_buf, mode="w:gz") as tar:
-            payload = b"# updated file\n"
-            info = _tf.TarInfo("multi_agent_system/sample_ota.py")
-            info.size = len(payload)
-            tar.addfile(info, _io.BytesIO(payload))
-        extracted = apply_tar_bundle_bytes(good_buf.getvalue(), repo_dir=tmp_path)
-        assert "multi_agent_system/sample_ota.py" in extracted
-        assert (tmp_path / "multi_agent_system/sample_ota.py").exists()
-
-        bad_buf = _io.BytesIO()
-        with _tf.open(fileobj=bad_buf, mode="w:gz") as tar:
-            payload = b"EVIL=1\n"
-            info = _tf.TarInfo(".env")
-            info.size = len(payload)
-            tar.addfile(info, _io.BytesIO(payload))
-        with pytest.raises(PermissionError):
-            apply_tar_bundle_bytes(bad_buf.getvalue(), repo_dir=tmp_path)
     finally:
         db.close()
 
@@ -872,37 +841,3 @@ async def test_18_universal_mcp_hub_catalog_and_connectors(tmp_path: Path, monke
         assert {"github", "notion", "slack", "airtable", "google_workspace", "my_webhook"}.issubset(conn_names)
     finally:
         db.close()
-
-
-# 19. Heroku Ephemeral-Disk Encrypted CloudStateSync snapshot & restore
-def test_19_heroku_cloud_state_sync_encryption(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from multi_agent_system.memory.cloud_sync import CloudStateSync
-
-    src_dir = tmp_path / "dyno_1"
-    settings, secrets, db = _make_env(src_dir, monkeypatch)
-    orch = Orchestrator(settings, secrets, db)
-    orch.memory.set_preference("deploy_target", "heroku")
-    secrets.set_vault_secret(db, "NOTION_API_KEY", "secret_notion_abc123")
-    settings.save_runtime_config()
-    db.close()
-
-    sync1 = CloudStateSync(settings=settings, secrets=secrets)
-    encrypted_blob = sync1.pack_encrypted_snapshot()
-    # Ensure snapshot is encrypted (no plaintext secret or SQLite header visible)
-    assert b"secret_notion_abc123" not in encrypted_blob
-    assert b"SQLite format 3" not in encrypted_blob
-
-    # Simulate fresh wiped Heroku dyno directory
-    dst_dir = tmp_path / "dyno_2"
-    settings2 = SystemSettings.load_or_create(base_data_dir=dst_dir, secrets=secrets)
-    sync2 = CloudStateSync(settings=settings2, secrets=secrets)
-    restored_files = sync2.unpack_encrypted_snapshot(encrypted_blob)
-    assert "db/system_memory.sqlite3" in restored_files
-
-    db2 = DatabaseManager(settings2.db_path)
-    try:
-        orch2 = Orchestrator(settings2, secrets, db2)
-        assert orch2.memory.get_preference("deploy_target") == "heroku"
-        assert secrets.get("NOTION_API_KEY") == "secret_notion_abc123"
-    finally:
-        db2.close()

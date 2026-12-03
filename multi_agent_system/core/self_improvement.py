@@ -11,9 +11,8 @@ from typing import Any, Callable
 
 from multi_agent_system.agents.base_agent import ExecutionContext, ToolBinding
 from multi_agent_system.core.permissions import PermissionManager
-from multi_agent_system.core.polyglot_bridge import PolyglotBridge
 from multi_agent_system.core.security_audit import SecurityAuditLogger
-from multi_agent_system.execution.python_runner import PythonRunner
+from multi_agent_system.execution.sandbox import DisabledExecutionRunner
 from multi_agent_system.memory.database import DatabaseManager
 from multi_agent_system.providers.base import ToolDefinition
 from multi_agent_system.skills.skill_manager import SkillManager
@@ -84,16 +83,14 @@ class SelfImprovementEngine:
         self,
         db: DatabaseManager,
         skills: SkillManager,
-        python_runner: PythonRunner,
+        execution_runner: DisabledExecutionRunner,
         permissions: PermissionManager,
-        polyglot: PolyglotBridge,
         audit: SecurityAuditLogger,
     ) -> None:
         self.db = db
         self.skills = skills
-        self.python_runner = python_runner
+        self.execution_runner = execution_runner
         self.permissions = permissions
-        self.polyglot = polyglot
         self.audit = audit
 
     def propose_and_install_skill(
@@ -107,9 +104,10 @@ class SelfImprovementEngine:
         if not clean_name:
             return False, "Valid skill name is required."
 
-        _, injection_detected, _ = self.polyglot.sanitize_untrusted(
+        wrapped = PermissionManager.wrap_untrusted_data(
             f"proposed_skill:{clean_name}", markdown_content
         )
+        injection_detected = 'security_warning="potential_prompt_injection_detected"' in wrapped
         if injection_detected:
             self.audit.log_event(
                 event_type="skill_rejected_injection",
@@ -163,7 +161,7 @@ class SelfImprovementEngine:
             return {"accepted": False, "error": ast_msg}
 
         combined_test = f"{code.rstrip()}\n\n{test_code.rstrip()}\nprint('__TOOL_TEST_OK__')"
-        py_res = await self.python_runner.execute(combined_test, agent_name=created_by)
+        py_res = await self.execution_runner.execute(combined_test, agent_name=created_by)
         if not py_res.success or "__TOOL_TEST_OK__" not in (py_res.stdout or ""):
             err = py_res.blocked_reason or py_res.stderr or "Sandbox unit tests failed."
             self.audit.log_event(
@@ -246,7 +244,7 @@ class SelfImprovementEngine:
                 "_out = run(_args)\n"
                 "print(json.dumps(_out) if isinstance(_out, (dict, list)) else str(_out))\n"
             )
-            res = await self.python_runner.execute(
+            res = await self.execution_runner.execute(
                 script,
                 agent_name=ctx.call_stack[-1] if ctx.call_stack else "manager",
                 task_id=ctx.task_id,

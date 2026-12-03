@@ -1,0 +1,248 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* ------------------------------------------------------------------ */
+/* Aurora Field — design tokens                                        */
+/* Official palette: #050807 #0F271A #487F48 #9BC79F #FFFFFF           */
+/* ------------------------------------------------------------------ */
+
+:root {
+  /* shadcn-compatible tokens, mapped onto Aurora Field. Light mode. */
+  --background: #ffffff;
+  --foreground: #050807;
+
+  --card: #ffffff;
+  --card-foreground: #050807;
+  --popover: #ffffff;
+  --popover-foreground: #050807;
+
+  --primary: #0f271a;
+  --primary-foreground: #ffffff;
+  --secondary: color-mix(in oklab, #9bc79f 24%, #ffffff);
+  --secondary-foreground: #0f271a;
+
+  --muted: color-mix(in oklab, #9bc79f 14%, #ffffff);
+  --muted-foreground: #0f271a;
+
+  --accent: color-mix(in oklab, #487f48 12%, #ffffff);
+  --accent-foreground: #0f271a;
+
+  --destructive: #8a2318;
+  --destructive-foreground: #ffffff;
+
+  --border: color-mix(in oklab, #0f271a 16%, #ffffff);
+  --input: color-mix(in oklab, #0f271a 20%, #ffffff);
+  --ring: #487f48;
+
+  --radius: 0.5rem;
+
+  /* Aurora Field brand tokens */
+  --aurora-bg: #ffffff;
+  --aurora-surface: color-mix(in oklab, #9bc79f 12%, #ffffff);
+  --aurora-surface-2: color-mix(in oklab, #9bc79f 22%, #ffffff);
+  --aurora-ink: #050807;
+  --aurora-muted: #0f271a;
+  --aurora-forest: #487f48;
+  --aurora-sage: #9bc79f;
+  --aurora-deep: #0f271a;
+  --aurora-obsidian: #050807;
+
+  /* Type scale (5 steps) */
+  --step--1: clamp(0.8125rem, 0.78rem + 0.15vw, 0.875rem);
+  --step-0: clamp(1rem, 0.96rem + 0.2vw, 1.125rem);
+  --step-1: clamp(1.25rem, 1.1rem + 0.6vw, 1.5rem);
+  --step-2: clamp(1.75rem, 1.4rem + 1.4vw, 2.5rem);
+  --step-3: clamp(2.5rem, 1.8rem + 3vw, 4.5rem);
+
+  /* Layout */
+  --gutter: clamp(1rem, 4vw, 2rem);
+  --section-y: clamp(5rem, 9vw, 9rem);
+  --max-width: 78rem;
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 140ms;
+  --dur-base: 240ms;
+  --dur-slow: 420ms;
+}
+
+.dark {
+  --background: #050807;
+  --foreground: #ffffff;
+
+  --card: #0f271a;
+  --card-foreground: #ffffff;
+  --popover: #050807;
+  --popover-foreground: #ffffff;
+
+  --primary: #ffffff;
+  --primary-foreground: #050807;
+  --secondary: #0f271a;
+  --secondary-foreground: #ffffff;
+
+  --muted: #0f271a;
+  --muted-foreground: #9bc79f;
+
+  --accent: color-mix(in oklab, #487f48 24%, #050807);
+  --accent-foreground: #ffffff;
+
+  --destructive: #f0a08a;
+  --destructive-foreground: #050807;
+
+  --border: color-mix(in oklab, #9bc79f 18%, transparent);
+  --input: color-mix(in oklab, #9bc79f 22%, transparent);
+  --ring: #9bc79f;
+
+  /* Aurora Field brand tokens — dark (primary identity) */
+  --aurora-bg: #050807;
+  --aurora-surface: #0f271a;
+  --aurora-surface-2: color-mix(in oklab, #0f271a 70%, #050807);
+  --aurora-ink: #ffffff;
+  --aurora-muted: #9bc79f;
+  --aurora-forest: #487f48;
+  --aurora-sage: #9bc79f;
+  --aurora-deep: #0f271a;
+  --aurora-obsidian: #050807;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --color-aurora-bg: var(--aurora-bg);
+  --color-aurora-surface: var(--aurora-surface);
+  --color-aurora-surface-2: var(--aurora-surface-2);
+  --color-aurora-ink: var(--aurora-ink);
+  --color-aurora-muted: var(--aurora-muted);
+  --color-aurora-forest: var(--aurora-forest);
+  --color-aurora-sage: var(--aurora-sage);
+  --color-aurora-deep: var(--aurora-deep);
+  --color-aurora-obsidian: var(--aurora-obsidian);
+
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+
+  html {
+    scroll-behavior: smooth;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    background: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    font-size: var(--step-0);
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  h1, h2, h3, h4 {
+    line-height: 1.08;
+    letter-spacing: -0.02em;
+    font-weight: 500;
+    text-wrap: balance;
+  }
+
+  ::selection {
+    background: color-mix(in oklab, var(--aurora-forest) 35%, transparent);
+    color: var(--foreground);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+    border-radius: 2px;
+  }
+
+  /* Visible keyboard focus for shadcn controls */
+  [data-slot="button"]:focus-visible,
+  [data-slot="input"]:focus-visible,
+  a:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+}
+
+/* Skip link */
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  z-index: 100;
+  background: var(--background);
+  color: var(--foreground);
+  padding: 0.75rem 1rem;
+  border-radius: var(--radius-md);
+}
+.skip-link:focus {
+  left: var(--gutter);
+  top: 0.5rem;
+}
+
+/* One moving picture: a slow, non-distracting drift on a real photograph. */
+.backdrop-drift {
+  transform-origin: center;
+  animation: image-drift 36s var(--ease-out) infinite alternate;
+}
+
+@keyframes image-drift {
+  0% { transform: scale(1.02) translate3d(0, 0, 0); }
+  100% { transform: scale(1.07) translate3d(-1%, -0.5%, 0); }
+}
+
+/* ------------------------------------------------------------------ */
+/* Motion utilities                                                    */
+/* ------------------------------------------------------------------ */
+
+.reveal {
+  will-change: opacity, transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .reveal {
+    opacity: 1 !important;
+    transform: none !important;
+    will-change: auto;
+  }
+}

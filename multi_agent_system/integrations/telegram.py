@@ -358,7 +358,7 @@ class TelegramControlCentre:
             "/start — Interactive dashboard & health\n"
             "/help — Command reference\n"
             "/agents — Manage Central Manager & specialists\n"
-            "/status — Tasks, polyglot engines, Box MCP & usage\n"
+            "/status — Tasks, runtime engines, Box MCP & usage\n"
             "/budget `[tokens]` — Inspect or update task token budget\n"
             "/models `[agent provider model]` — Inspect/update models & smart router\n"
             "/switch `<agent_id>` — Switch default chat target\n"
@@ -378,9 +378,7 @@ class TelegramControlCentre:
             "/skills `[list|info <name>|add <name> <md>]` — Manage SKILL.md skills\n"
             "/approve `<id>` / `/reject <id>` — Approve or reject sensitive actions\n"
             "/cancel `<task_id>` — Cancel running or paused task\n"
-            "/box_auth `[callback_url]` — Box OAuth setup\n"
-            "/backup `[restore]` — Encrypted Gist backup & restore\n"
-            "/update `[git_repo_url]` — Pull Git updates & hot-reload\n\n"
+            "/box_auth `[callback_url]` — Box OAuth setup\n\n"
             "Shortcuts: prefix a message with `@<agent_id>`, "
             "or paste a `{\"mcpServers\": ...}` JSON block to connect MCP servers."
         )
@@ -459,18 +457,17 @@ class TelegramControlCentre:
             for m in mcp_statuses
         ]
 
-        poly_st = self.orchestrator.polyglot.get_runtime_status()
-        poly_line = (
+        fts_ok = bool(getattr(self.orchestrator.cortex, "_fts_enabled", False))
+        runtime_line = (
             f"Python=OK | "
-            f"Rust Guard={'OK' if poly_st['rust_guard']['available'] else 'fallback'} | "
-            f"Node Worker={'OK' if poly_st['node_worker']['available'] else 'fallback'} | "
-            f"SQLite FTS5={'OK' if poly_st['sqlite_fts5'] else 'fallback'}"
+            f"SQLite FTS5={'OK' if fts_ok else 'fallback'} | "
+            f"Host Execution=DISABLED"
         )
 
         text = (
             "System Status\n"
             f"Active Agent: {self.active_agent.upper()}\n"
-            f"Polyglot Runtimes: {poly_line}\n"
+            f"Runtime Engines: {runtime_line}\n"
             f"DB Path: {self.settings.db_path}\n"
             f"Token Usage by Provider: {usage or '{}'}\n\n"
             f"Box Computer: connected={box_st['connected']}, auth={box_st['auth_mode']}, "
@@ -1346,145 +1343,12 @@ class TelegramControlCentre:
         try:
             await self.orchestrator.box.complete_manual_oauth_flow(callback_input)
             ok, msg = await self.orchestrator.box.connect()
-            await self._auto_cloud_backup()
             await self._send_safe_text(
                 update.effective_message,
                 f"{'OK' if ok else 'WARN'} Box connection: {msg}",
             )
         except Exception as exc:
             await self._send_safe_text(update.effective_message, f"Box OAuth failed: {exc}")
-
-    async def _post_update_refresh(self) -> tuple[list[str], tuple[bool, str] | None]:
-        """Deep hot-reload: reload modules, rebind classes, rebuild tools/agents, and resync handlers."""
-        from multi_agent_system.agents.manager import ManagerAgent
-        from multi_agent_system.core import agent_factory as _af_mod
-        from multi_agent_system.core import agent_registry as _ar_mod
-        from multi_agent_system.core import ai_discovery as _disc_mod
-        from multi_agent_system.core import collaboration as _col_mod
-        from multi_agent_system.core import model_gateway as _gw_mod
-        from multi_agent_system.core import model_router as _mr_mod
-        from multi_agent_system.core import content_studio as _cs_mod
-        from multi_agent_system.core import orchestrator as _orch_mod
-        from multi_agent_system.core import permissions as _perm_mod
-        from multi_agent_system.core import polyglot_bridge as _poly_mod
-        from multi_agent_system.core import scheduler as _sched_mod
-        from multi_agent_system.core import security_audit as _aud_mod
-        from multi_agent_system.core import self_improvement as _si_mod
-        from multi_agent_system.core import task_manager as _tm_mod
-        from multi_agent_system.core.updater import hot_reload_modules
-        from multi_agent_system.files import file_manager as _fm_mod
-        from multi_agent_system.integrations import bot_factory as _bf_mod
-        from multi_agent_system.integrations import box_mcp as _box_mod
-        from multi_agent_system.integrations import connectors as _conn_mod
-        from multi_agent_system.integrations import mcp_catalog as _cat_mod
-        from multi_agent_system.integrations import mcp_manager as _mcp_mod
-        from multi_agent_system.integrations import telegram as _tg_mod
-        from multi_agent_system.integrations import web_research as _web_mod
-        from multi_agent_system.memory import cortex_memory as _cm_mod
-        from multi_agent_system.skills import skill_manager as _sm_mod
-
-        reloaded = hot_reload_modules()
-
-        orch = self.orchestrator
-        self.__class__ = _tg_mod.TelegramControlCentre
-        orch.__class__ = _orch_mod.Orchestrator
-        orch.gateway.__class__ = _gw_mod.ModelGateway
-        orch.gateway.router.__class__ = _mr_mod.ModelRouter
-        orch.permissions.__class__ = _perm_mod.PermissionManager
-        orch.tasks.__class__ = _tm_mod.TaskManager
-        orch.files.__class__ = _fm_mod.FileManager
-        orch.skills.__class__ = _sm_mod.SkillManager
-        orch.cortex.__class__ = _cm_mod.CortexMemoryEngine
-        orch.polyglot.__class__ = _poly_mod.PolyglotBridge
-        orch.audit.__class__ = _aud_mod.SecurityAuditLogger
-        orch.self_improvement.__class__ = _si_mod.SelfImprovementEngine
-        orch.content.__class__ = _cs_mod.ContentStudio
-        orch.secrets.attach_polyglot_bridge(orch.polyglot)
-        orch.registry.__class__ = _ar_mod.AgentRegistry
-        orch.factory.__class__ = _af_mod.AgentFactory
-        orch.collaboration.__class__ = _col_mod.CollaborationEngine
-        orch.discovery.__class__ = _disc_mod.AIDiscoveryService
-        orch.scheduler.__class__ = _sched_mod.BackgroundScheduler
-        orch.bot_factory.__class__ = _bf_mod.TelegramBotFactory
-        orch.mcp_manager.__class__ = _mcp_mod.MCPManager
-        orch.mcp_catalog.__class__ = _cat_mod.MCPCatalog
-        orch.connectors.__class__ = _conn_mod.ConnectorManager
-        orch.box.__class__ = _box_mod.BoxMCPIntegration
-        orch.web_research.__class__ = _web_mod.WebResearchAdapter
-        orch.secrets.load_vault_secrets(orch.db)
-
-        if orch.settings.default_task_token_budget < 200000:
-            orch.settings.default_task_token_budget = 250000
-            orch.settings.save_runtime_config()
-
-        # Rebuild tool registry and re-instantiate Central Manager & dynamic resolver
-        orch.tool_registry = orch._build_tool_registry()
-        orch.manager = ManagerAgent(
-            gateway=orch.gateway,
-            memory=orch.memory,
-            skills=orch.skills,
-            tasks=orch.tasks,
-            permissions=orch.permissions,
-            tool_registry=orch.tool_registry,
-            cortex_memory=orch.cortex,
-        )
-        orch.self_improvement.load_active_generated_tools(
-            orch.tool_registry, orch.manager.permitted_tool_names
-        )
-        orch.agents = {"manager": orch.manager}
-        orch.collaboration.invoke_agent_fn = orch._invoke_any_agent
-        orch.skills.discover_skills()
-
-        if self.application is not None:
-            self.application.handlers.clear()
-            self._register_handlers(self.application)
-            await self._register_bot_menu(self.application)
-
-        box_status: tuple[bool, str] | None = None
-        if orch.box.auth_mode() != "unauthenticated" and not orch.box.is_connected():
-            box_status = await orch.box.connect()
-        elif orch.box.is_connected():
-            box_status = (True, f"Connected ({len(orch.box.get_discovered_tools())} tools)")
-        return reloaded, box_status
-
-    async def handle_update(
-        self, update: Update, context: ContextTypes.DEFAULT_TYPE
-    ) -> None:
-        """Pull codebase updates via Git into Drive repo and hot-reload modules."""
-        if not await self._guard_owner(update):
-            return
-        from multi_agent_system.core.updater import git_pull_update
-
-        args = context.args or []
-        repo_url = args[0].strip() if args else None
-        ok, msg = git_pull_update(repo_url=repo_url)
-        if not ok:
-            await self._send_safe_text(
-                update.effective_message,
-                f"{msg}\n\nTip: You can also send `pmas_update.tar.gz` directly in this chat to update live!",
-            )
-            return
-        reloaded, box_status = await self._post_update_refresh()
-        box_line = (
-            f"\nBox: {'OK:' if box_status[0] else 'WARN:'} {box_status[1]}"
-            if box_status
-            else ""
-        )
-        await self._send_safe_text(
-            update.effective_message,
-            f"Updated Drive codebase: {msg}\nReloaded {len(reloaded)} modules and refreshed skills.{box_line}",
-        )
-
-    async def _auto_cloud_backup(self) -> None:
-        """Persist encrypted cloud snapshot when GITHUB_BACKUP_TOKEN is configured."""
-        from multi_agent_system.memory.cloud_sync import CloudStateSync
-
-        sync = CloudStateSync(settings=self.settings, secrets=self.secrets)
-        if sync.is_configured():
-            try:
-                await sync.backup_to_gist(db=self.orchestrator.db)
-            except Exception as exc:
-                logger.warning("Auto cloud backup failed: %s", exc)
 
     async def _delete_secret_message(self, update: Update) -> None:
         """Delete user's secret-containing Telegram message so credentials never sit in chat."""
@@ -1612,7 +1476,6 @@ class TelegramControlCentre:
             val = " ".join(args[2:]).strip()
             self.secrets.set_vault_secret(self.orchestrator.db, key, val)
             await self._delete_secret_message(update)
-            await self._auto_cloud_backup()
             await self._send_safe_text(
                 update.effective_message,
                 f"Saved `{key}` in encrypted SQLite vault (your message was auto-deleted).",
@@ -1653,7 +1516,6 @@ class TelegramControlCentre:
             val = " ".join(args[2:]).strip()
             self.secrets.set_vault_secret(self.orchestrator.db, key, val)
             await self._delete_secret_message(update)
-            await self._auto_cloud_backup()
             await self._send_safe_text(
                 update.effective_message,
                 f"Saved `{key}` in encrypted SQLite vault (your message was auto-deleted).",
@@ -1697,39 +1559,6 @@ class TelegramControlCentre:
         await self._send_safe_text(
             update.effective_message,
             "Usage: `/connectors [list | auth <KEY> <VALUE> | add <name> <url> [KEY] | call <name> <action> [json]]`",
-        )
-
-    async def handle_backup(
-        self, update: Update, context: ContextTypes.DEFAULT_TYPE
-    ) -> None:
-        """Create or restore an encrypted cloud snapshot (for Heroku ephemeral dynos)."""
-        if not await self._guard_owner(update):
-            return
-        from multi_agent_system.memory.cloud_sync import CloudStateSync
-
-        sync = CloudStateSync(settings=self.settings, secrets=self.secrets)
-        if not sync.is_configured():
-            await self._send_safe_text(
-                update.effective_message,
-                "Cloud backup requires `GITHUB_BACKUP_TOKEN` (a GitHub PAT with `gist` scope) "
-                "set in Heroku Config Vars or `/mcp auth GITHUB_BACKUP_TOKEN <token>`.",
-            )
-            return
-
-        args = context.args or []
-        if args and args[0].lower() == "restore":
-            ok, msg = await sync.restore_from_gist()
-            if ok:
-                self.secrets.load_vault_secrets(self.orchestrator.db)
-                self.orchestrator.mcp_manager.reload_configs()
-            await self._send_safe_text(
-                update.effective_message, f"{'OK' if ok else 'WARN'} {msg}"
-            )
-            return
-
-        ok, msg = await sync.backup_to_gist(db=self.orchestrator.db)
-        await self._send_safe_text(
-            update.effective_message, f"{'OK' if ok else 'WARN'} {msg}"
         )
 
     async def handle_callback_query(
@@ -1987,7 +1816,6 @@ class TelegramControlCentre:
                     assigned_agent_id=assigned_agent,
                     start_polling=True,
                 )
-                await self._auto_cloud_backup()
                 await self._send_safe_text(
                     update.effective_message,
                     f"Sub-bot @{rec.username} (`{rec.bot_id}`) registered for `{rec.role_or_department}` -> `{rec.assigned_agent_id}` and polling live! (Token message deleted & encrypted.)",
@@ -2210,26 +2038,6 @@ class TelegramControlCentre:
         try:
             self.orchestrator.files.validate_size(doc.file_size or 0)
             fname = doc.file_name or "upload.txt"
-            if fname.endswith(".tar.gz") or fname.endswith(".tgz"):
-                from multi_agent_system.core.updater import apply_tar_bundle_bytes
-
-                tg_file = await doc.get_file()
-                raw_bytes = bytes(await tg_file.download_as_bytearray())
-                updated_files = apply_tar_bundle_bytes(raw_bytes)
-                reloaded, box_status = await self._post_update_refresh()
-                box_line = (
-                    f"\nBox: {'OK:' if box_status[0] else 'WARN:'} {box_status[1]}"
-                    if box_status
-                    else ""
-                )
-                await self._send_safe_text(
-                    update.effective_message,
-                    f"Over-the-air update applied!\n"
-                    f"Updated {len(updated_files)} files on Drive, hot-reloaded {len(reloaded)} modules, "
-                    f"and refreshed skills (zero .ipynb re-upload needed).{box_line}",
-                )
-                return
-
             self.orchestrator.files.validate_extension(fname)
             tg_file = await doc.get_file()
             raw_bytes = bytes(await tg_file.download_as_bytearray())
@@ -2358,8 +2166,6 @@ class TelegramControlCentre:
         app.add_handler(CommandHandler("reject", self.handle_reject))
         app.add_handler(CommandHandler("cancel", self.handle_cancel))
         app.add_handler(CommandHandler("box_auth", self.handle_box_auth))
-        app.add_handler(CommandHandler("backup", self.handle_backup))
-        app.add_handler(CommandHandler("update", self.handle_update))
         app.add_handler(CallbackQueryHandler(self.handle_callback_query))
         app.add_handler(MessageHandler(filters.Document.ALL, self.handle_document))
         app.add_handler(
@@ -2383,7 +2189,7 @@ class TelegramControlCentre:
             BotCommand("team", "Assemble dynamic team for an objective"),
             BotCommand("experts", "Browse and run Teams of Experts"),
             BotCommand("meeting", "Run multi-round meeting & critique"),
-            BotCommand("status", "System, polyglot runtimes & tasks"),
+            BotCommand("status", "System runtime status & tasks"),
             BotCommand("budget", "View or adjust per-task token budget"),
             BotCommand("models", "Models, smart router & CLI adapters"),
             BotCommand("memory", "Inspect SQLite & Cortex memory"),
@@ -2393,7 +2199,6 @@ class TelegramControlCentre:
             BotCommand("discover", "Discover & test free AI APIs"),
             BotCommand("autonomy", "Background scheduler jobs"),
             BotCommand("approve", "Approve pending gated actions"),
-            BotCommand("update", "Pull updates from Git & hot-reload"),
             BotCommand("help", "Full command reference"),
         ]
         try:

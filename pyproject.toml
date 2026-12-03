@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "personal-multi-agent-os"
 version = "1.0.0"
-description = "Persistent, extensible multi-agent AI operating system with Teams of Experts, Cortex memory, polyglot Rust/Node engines, MCP integration, and Telegram control."
+description = "Persistent, extensible multi-agent AI operating system with Teams of Experts, Cortex memory, MCP integration, and Telegram control."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.11"
@@ -45,8 +45,6 @@ target-version = "py311"
 exclude = [
     ".git",
     "__pycache__",
-    "rust_core/target",
-    "node_worker/node_modules",
     "data_workspace",
 ]
 

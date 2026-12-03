@@ -45,44 +45,6 @@ jobs:
       - name: Run offline test suite
         run: pytest multi_agent_system/tests -k "not live" -q --tb=short
 
-  rust-core:
-    name: Rust Core (cortex_guard)
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Install stable Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Cargo artifacts
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: rust_core
-
-      - name: Check formatting and build release binary
-        run: |
-          cargo check --manifest-path rust_core/Cargo.toml
-          cargo test --manifest-path rust_core/Cargo.toml
-          cargo build --release --manifest-path rust_core/Cargo.toml
-
-  node-worker:
-    name: Node.js Probe Worker
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Node.js 20
-        uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-
-      - name: Run worker health check
-        run: node node_worker/probe_worker.mjs --mode health
-
   repo-hygiene:
     name: Security & Repository Hygiene
     runs-on: ubuntu-latest

@@ -1,6 +1,5 @@
-"""Controlled Python and Shell execution runners."""
+"""Execution sandbox interfaces (host execution disabled until an isolated sandbox provider is configured)."""
 
-from multi_agent_system.execution.python_runner import ExecutionResult, PythonRunner
-from multi_agent_system.execution.shell_runner import ShellRunner
+from multi_agent_system.execution.sandbox import DisabledExecutionRunner, ExecutionResult
 
-__all__ = ["ExecutionResult", "PythonRunner", "ShellRunner"]
+__all__ = ["DisabledExecutionRunner", "ExecutionResult"]

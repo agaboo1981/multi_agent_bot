@@ -2,6 +2,12 @@
 .env
 .env.*
 !.env.example
+backend/api/.env
+backend/api/.env.*
+!backend/api/.env.example
+backend/api/node_modules/
+backend/api/dist/
+node_modules/
 data_workspace/
 pmas_update.tar.gz
 __pycache__/

@@ -35,16 +35,20 @@ SENSITIVE_VAR_PATTERNS = (
     "PRIVATE",
 )
 
-# Common credential token prefixes to redact even if not loaded in SecretManager
+# Common credential token prefixes and key/PEM patterns to redact even if not loaded in SecretManager
 CREDENTIAL_REGEXES = [
-    re.compile(r"\bsk-or-v1-[A-Za-z0-9_-]{16,}\b"),
-    re.compile(r"\bsk-ant-[A-Za-z0-9_-]{16,}\b"),
+    re.compile(r"-----BEGIN [^-]+-----[\s\S]*?-----END [^-]+-----"),
+    re.compile(r"\bsk-or-v1-[A-Za-z0-9_.-]{8,}\b"),
+    re.compile(r"\bsk-ant-[A-Za-z0-9_.-]{8,}\b"),
+    re.compile(r"\bgithub_pat_[A-Za-z0-9_.-]{8,}\b"),
+    re.compile(r"\bghp_[A-Za-z0-9_.-]{8,}\b"),
     re.compile(r"\bci_[A-Za-z0-9_-]{16,}\b"),
-    re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b"),
-    re.compile(r"\bAIza[0-9A-Za-z\-_]{25,}\b"),
+    re.compile(r"\bsk-[A-Za-z0-9_.-]{10,}\b"),
+    re.compile(r"\bAIza[0-9A-Za-z\-_]{8,}\b"),
     re.compile(r"\bcb_[A-Za-z0-9_-]{12,}\b"),
-    re.compile(r"\b\d{8,12}:[A-Za-z0-9_-]{30,}\b"),  # Telegram bot token pattern
-    re.compile(r"(?i)(bearer\s+)[A-Za-z0-9\-._~+/]+=*"),
+    re.compile(r"\b\d{7,12}:[A-Za-z0-9_-]{25,}\b"),  # Telegram bot token pattern
+    re.compile(r"(?i)(bearer\s+)[^\s\"',)\]}]+"),
+    re.compile(r"(?i)\b(password|secret|api_key|token)=([^\s\"',)\]}]+)"),
 ]
 
 
@@ -110,14 +114,9 @@ class SecretManager:
     def __init__(self, extra_keys: Iterable[str] = (), load_env_file: bool = True) -> None:
         self._secrets: dict[str, str] = {}
         self._protected_values: set[str] = set()
-        self._polyglot: Any = None
         if load_env_file:
             _try_load_dotenv()
         self.load_secrets(list(SECRET_ENV_KEYS) + list(extra_keys))
-
-    def attach_polyglot_bridge(self, bridge: Any) -> None:
-        """Attach PolyglotBridge so SecretManager.redact() can use Rust cortex_guard."""
-        self._polyglot = bridge
 
     def load_secrets(self, keys: Iterable[str]) -> None:
         """Load secret keys from Colab userdata first, then environment variables."""
@@ -166,24 +165,14 @@ class SecretManager:
         if not text:
             return text
         redacted = text
-        if self._polyglot is not None and getattr(self._polyglot, "rust_available", lambda: False)():
-            redacted, _, _ = self._polyglot.redact_secrets(
-                redacted, extra_secrets=list(self._protected_values)
-            )
-            # Also catch provider-specific short prefixes (ci_, cb_) after Rust pass
-            for pattern in CREDENTIAL_REGEXES:
-                if pattern.groups:
-                    redacted = pattern.sub(r"\1[REDACTED_SECRET]", redacted)
-                else:
-                    redacted = pattern.sub("[REDACTED_SECRET]", redacted)
-            return redacted
-
         # Longest values first so substrings do not leave partial leaks
         for secret_val in sorted(self._protected_values, key=len, reverse=True):
             if secret_val in redacted:
                 redacted = redacted.replace(secret_val, "[REDACTED_SECRET]")
         for pattern in CREDENTIAL_REGEXES:
-            if pattern.groups:
+            if pattern.groups == 2:
+                redacted = pattern.sub(r"\1=[REDACTED_SECRET]", redacted)
+            elif pattern.groups == 1:
                 redacted = pattern.sub(r"\1[REDACTED_SECRET]", redacted)
             else:
                 redacted = pattern.sub("[REDACTED_SECRET]", redacted)

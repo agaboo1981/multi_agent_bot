@@ -31,14 +31,12 @@ from multi_agent_system.core.permissions import (
     SENSITIVE_OPERATION_CATEGORIES,
     PermissionManager,
 )
-from multi_agent_system.core.polyglot_bridge import PolyglotBridge
 from multi_agent_system.core.scheduler import BackgroundScheduler
 from multi_agent_system.core.content_studio import ContentStudio
 from multi_agent_system.core.security_audit import SecurityAuditLogger
 from multi_agent_system.core.self_improvement import SelfImprovementEngine
 from multi_agent_system.core.task_manager import TaskManager, TaskRecord, TaskStatus
-from multi_agent_system.execution.python_runner import PythonRunner
-from multi_agent_system.execution.shell_runner import ShellRunner
+from multi_agent_system.execution.sandbox import DisabledExecutionRunner
 from multi_agent_system.files.file_manager import FileManager
 from multi_agent_system.integrations.bot_factory import TelegramBotFactory
 from multi_agent_system.integrations.box_mcp import BoxMCPIntegration
@@ -72,8 +70,6 @@ class Orchestrator:
 
         self.memory = SQLiteMemoryManager(db=db, secrets=secrets)
         self.cortex = CortexMemoryEngine(settings=settings, db=db, secrets=secrets)
-        self.polyglot = PolyglotBridge()
-        self.secrets.attach_polyglot_bridge(self.polyglot)
         self.audit = SecurityAuditLogger(db=db, secrets=secrets)
         self.permissions = PermissionManager(db=db)
         self.tasks = TaskManager(db=db, secrets=secrets)
@@ -92,12 +88,9 @@ class Orchestrator:
         self.box = BoxMCPIntegration(
             settings=settings, secrets=secrets, mcp_manager=self.mcp_manager
         )
-        self.python_runner = PythonRunner(
-            settings=settings, secrets=secrets, db=db
-        )
-        self.shell_runner = ShellRunner(
-            settings=settings, secrets=secrets, db=db, permissions=self.permissions
-        )
+        self.execution_runner = DisabledExecutionRunner(db=db, secrets=secrets)
+        self.python_runner = self.execution_runner
+        self.shell_runner = self.execution_runner
 
         self.registry = AgentRegistry(db=db)
         self.factory = AgentFactory(
@@ -123,9 +116,8 @@ class Orchestrator:
         self.self_improvement = SelfImprovementEngine(
             db=db,
             skills=self.skills,
-            python_runner=self.python_runner,
+            execution_runner=self.execution_runner,
             permissions=self.permissions,
-            polyglot=self.polyglot,
             audit=self.audit,
         )
         self.content = ContentStudio(

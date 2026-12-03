@@ -37,14 +37,16 @@ def _make_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[SystemSe
     return settings, secrets, db
 
 
-# Pillar 1: SHA-256 tamper-evident audit chain, Rust redaction hot-path, watchdog & project budgets
-def test_pillar1_security_audit_chain_rust_redact_and_watchdog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+# Pillar 1: SHA-256 tamper-evident audit chain, in-process secret redaction, watchdog & project budgets
+def test_pillar1_security_audit_chain_redact_and_watchdog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     settings, secrets, db = _make_env(tmp_path, monkeypatch)
     try:
         orch = Orchestrator(settings, secrets, db)
-        assert orch.secrets._polyglot is orch.polyglot
         redacted = orch.secrets.redact("Leaked sk-or-v1-secretkeyvalue123456")
         assert "secretkeyvalue123456" not in redacted
+        pem_redacted = orch.secrets.redact("-----BEGIN RSA PRIVATE KEY-----\nabc123\n-----END RSA PRIVATE KEY----- password=topsecret")
+        assert "abc123" not in pem_redacted
+        assert "topsecret" not in pem_redacted
 
         orch.audit.log_event("boot", "system", "info", {"status": "ok"})
         orch.audit.log_event("secret_scan", "manager", "warning", {"note": "sk-ant-9999999999999999"})
@@ -97,7 +99,7 @@ async def test_pillar2_self_improvement_skills_and_sandboxed_tools(tmp_path: Pat
         assert ast_blocked["accepted"] is False
         assert "blocked dangerous import" in ast_blocked["error"].lower()
 
-        # Tier-2 passes AST + sandbox unit test -> staged for /approve -> activates cleanly
+        # Tier-2 blocks host execution when no isolated sandbox provider is configured
         staged = await orch.self_improvement.propose_python_tool(
             name="vat_calc",
             description="Compute Nigerian 7.5% VAT cleanly",
@@ -109,22 +111,9 @@ async def test_pillar2_self_improvement_skills_and_sandboxed_tools(tmp_path: Pat
             ),
             test_code="res = run({'amount': 1000}); assert res['vat'] == 75.0 and res['total'] == 1075.0",
         )
-        assert staged["accepted"] is True
-        assert "vat_calc" not in orch.tool_registry  # Not live before approval!
-
-        tg = TelegramControlCentre(orch)
-        req = orch.permissions.resolve_approval(staged["approval_id"], approved=True)
-        note = await tg._apply_approval_side_effects(req, approved=True)
-        assert "vat_calc" in note
-        assert "vat_calc" in orch.tool_registry
-        assert "vat_calc" in orch.manager.permitted_tool_names
-
-        # Execute the newly activated sandboxed tool
-        out = await orch.tool_registry["vat_calc"].handler(
-            {"amount": 2000},
-            ExecutionContext(task_id="t_vat", session_id="s_vat"),
-        )
-        assert '"vat": 150.0' in out
+        assert staged["accepted"] is False
+        assert "disabled" in staged["error"].lower()
+        assert "vat_calc" not in orch.tool_registry
     finally:
         db.close()
 

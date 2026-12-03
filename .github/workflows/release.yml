@@ -36,14 +36,6 @@ jobs:
           pip install -r requirements.txt build
           pytest multi_agent_system/tests -k "not live" -q --tb=short
           python -m build --outdir dist
-
-      - name: Install stable Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Build cortex_guard Linux x64 binary
-        run: |
-          cargo build --release --manifest-path rust_core/Cargo.toml
-          cp rust_core/target/release/cortex_guard dist/cortex_guard-linux-x86_64
           cd dist && sha256sum * > SHA256SUMS.txt
 
       - name: Publish GitHub Release
@@ -54,5 +46,4 @@ jobs:
           files: |
             dist/*.whl
             dist/*.tar.gz
-            dist/cortex_guard-linux-x86_64
             dist/SHA256SUMS.txt

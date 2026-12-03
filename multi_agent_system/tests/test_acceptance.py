@@ -280,8 +280,8 @@ async def test_5_qa_skill_and_sandbox_execution(tmp_path: Path, monkeypatch: pyt
             "assert round(1000 * 0.015, 2) == 15.0\nprint('QA_PASS')",
             agent_name=qa_spec.agent_id,
         )
-        assert py_out.success is True
-        assert "QA_PASS" in py_out.stdout
+        assert py_out.success is False
+        assert py_out.blocked_reason == "host_execution_disabled"
     finally:
         db.close()
 
