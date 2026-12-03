@@ -36,6 +36,7 @@ export type TwinRespondRequest = {
   userId: string;
   workspaceId: string;
   conversationId: string;
+  projectId?: string | null;
   messageId: string;
   message: string;
   history: { role: "user" | "assistant"; content: string }[];
@@ -54,6 +55,7 @@ export interface SpecialistTaskExecuteRequest {
   userId: string;
   workspaceId: string;
   conversationId: string | null;
+  projectId?: string | null;
   projectSlug: string | null;
   teamKey: SpecialistTeamKey;
   assignedAgentRole: string;

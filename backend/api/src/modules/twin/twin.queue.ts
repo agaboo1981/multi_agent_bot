@@ -132,11 +132,17 @@ export async function processTwinReply(
     assistantMsg.workspaceId
   );
 
+  const convProject = await prisma.conversation.findUnique({
+    where: { id: assistantMsg.conversationId },
+    select: { projectId: true },
+  });
+
   try {
     const reply = await aiClient.respond({
       userId: assistantMsg.userId,
       workspaceId: assistantMsg.workspaceId,
       conversationId: assistantMsg.conversationId,
+      ...(convProject?.projectId ? { projectId: convProject.projectId } : {}),
       messageId: assistantMsg.id,
       message: userMsg.content,
       history,

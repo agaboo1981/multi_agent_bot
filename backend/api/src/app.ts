@@ -4,7 +4,7 @@ import type { PrismaClient } from "@prisma/client";
 import type { Queue } from "bullmq";
 import Fastify, { type FastifyInstance } from "fastify";
 import { ZodError } from "zod";
-import { parseCorsOrigins } from "./config/env.js";
+import { loadEnv, parseCorsOrigins } from "./config/env.js";
 import { getPrismaClient } from "./infrastructure/prisma.js";
 import {
   createAuthGuard,
@@ -22,6 +22,17 @@ import { registerBillingRoutes } from "./modules/billing/billing.routes.js";
 import type { PaymentProviderName } from "./modules/billing/payments/payment-provider.interface.js";
 import type { PaymentProviderRegistry } from "./modules/billing/payments/payments.service.js";
 import { registerConversationRoutes } from "./modules/conversations/conversations.routes.js";
+import { registerFileRoutes } from "./modules/files/files.routes.js";
+import type { FileProcessingJobData } from "./modules/files/file-processing.queue.js";
+import { registerProjectRoutes } from "./modules/projects/projects.routes.js";
+import { registerWorkspaceRoutes } from "./modules/workspaces/workspaces.routes.js";
+import {
+  createLocalDevStorage,
+  registerLocalStorageRoutes,
+  type LocalDevStorage,
+} from "./modules/storage/local-dev.storage.js";
+import { createObjectStorage } from "./modules/storage/storage.factory.js";
+import type { ObjectStorage } from "./modules/storage/storage.interface.js";
 import { createInternalAuthGuard } from "./modules/internal/internal-auth.guard.js";
 import { registerInternalRoutes } from "./modules/internal/internal.routes.js";
 import { registerLearningRoutes } from "./modules/learning/learning.routes.js";
@@ -46,6 +57,9 @@ import {
   type WebhookVerifier,
 } from "./modules/webhooks/clerk.webhook.js";
 import { AppError } from "./shared/errors.js";
+import { randomBytes } from "node:crypto";
+import { tmpdir } from "node:os";
+import path from "node:path";
 
 export interface BuildAppOptions {
   prisma?: PrismaClient;
@@ -58,6 +72,10 @@ export interface BuildAppOptions {
   billingQueue?: Queue<BillingMaintenanceJobData>;
   paymentProviders?: PaymentProviderRegistry;
   defaultPaymentProvider?: PaymentProviderName;
+  fileProcessingQueue?: Queue<FileProcessingJobData>;
+  storage?: ObjectStorage;
+  fileMaxUploadBytes?: number;
+  fileSignedUrlTtlSeconds?: number;
   corsOrigins?: string[];
   clerkWebhookSigningSecret?: string;
   clerkWebhookVerifier?: WebhookVerifier;
@@ -155,6 +173,12 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   const billingQueue =
     options.billingQueue ??
     (process.env.REDIS_URL ? createBillingQueue(process.env.REDIS_URL) : undefined);
+  if (options.fileProcessingQueue) {
+    const fq = options.fileProcessingQueue;
+    app.addHook("onClose", async () => {
+      await fq.close();
+    });
+  }
   if (billingQueue) {
     app.addHook("onClose", async () => {
       await billingQueue.close();
@@ -213,6 +237,41 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     paymentProviders: options.paymentProviders,
     defaultPaymentProvider: options.defaultPaymentProvider,
   });
+  registerWorkspaceRoutes(app, prisma, authenticate);
+  registerProjectRoutes(app, prisma, authenticate);
+
+  let envFileConfig = { maxUploadBytes: 10485760, signedUrlTtlSeconds: 300 };
+  let storage = options.storage;
+  if (!storage) {
+    try {
+      const env = loadEnv();
+      envFileConfig = {
+        maxUploadBytes: env.FILE_MAX_UPLOAD_BYTES,
+        signedUrlTtlSeconds: env.FILE_SIGNED_URL_TTL_SECONDS,
+      };
+      storage = createObjectStorage(env);
+    } catch {
+      storage = createLocalDevStorage({
+        rootDir: path.join(tmpdir(), "user-twin-local-storage"),
+        signingSecret: randomBytes(32).toString("hex"),
+      });
+    }
+  }
+  const fileConfig = {
+    maxUploadBytes: options.fileMaxUploadBytes ?? envFileConfig.maxUploadBytes,
+    signedUrlTtlSeconds: options.fileSignedUrlTtlSeconds ?? envFileConfig.signedUrlTtlSeconds,
+  };
+  if (storage.provider === "local_dev") {
+    registerLocalStorageRoutes(app, storage as LocalDevStorage, fileConfig.maxUploadBytes);
+  }
+  registerFileRoutes(
+    app,
+    prisma,
+    authenticate,
+    storage,
+    fileConfig,
+    options.fileProcessingQueue
+  );
   registerInternalRoutes(app, prisma, authenticateInternal);
 
   return app;

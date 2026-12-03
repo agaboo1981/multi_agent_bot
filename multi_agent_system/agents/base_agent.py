@@ -160,6 +160,7 @@ class ExecutionContext:
     allowed_providers: frozenset[str] | None = None
     max_token_budget: int | None = None
     model_usage_events: list[dict[str, Any]] = field(default_factory=list)
+    project_id: str | None = None
 
 
 class BaseAgent:
@@ -362,8 +363,23 @@ class BaseAgent:
             and self.twin_context_client is not None
         ):
             try:
-                ctx.user_twin_context = await self.twin_context_client.fetch_context(
-                    ctx.twin_user_id, ctx.workspace_id
+                fetch_fn = self.twin_context_client.fetch_context
+                fetch_kwargs: dict[str, Any] = {}
+                try:
+                    sig = inspect.signature(fetch_fn)
+                    params = sig.parameters
+                    accepts_var_kw = any(
+                        p.kind == inspect.Parameter.VAR_KEYWORD
+                        for p in params.values()
+                    )
+                    if accepts_var_kw or "project_id" in params:
+                        fetch_kwargs["project_id"] = ctx.project_id
+                    if accepts_var_kw or "query" in params:
+                        fetch_kwargs["query"] = instruction[:240]
+                except (TypeError, ValueError):
+                    pass
+                ctx.user_twin_context = await fetch_fn(
+                    ctx.twin_user_id, ctx.workspace_id, **fetch_kwargs
                 )
             except TwinContextError as exc:
                 safe_err = self.gateway.secrets.redact(str(exc))

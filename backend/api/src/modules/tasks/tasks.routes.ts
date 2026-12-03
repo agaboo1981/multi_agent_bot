@@ -7,6 +7,7 @@ import {
   approvalIdParamsSchema,
   createTaskSchema,
   listApprovalsQuerySchema,
+  moveTaskProjectSchema,
   listTasksQuerySchema,
   taskApprovalParamsSchema,
   taskIdParamsSchema,
@@ -17,6 +18,7 @@ import {
   getTaskResult,
   listApprovals,
   listTasks,
+  moveTaskToProject,
   resolveApproval,
   submitTaskThroughTwin,
 } from "./tasks.service.js";
@@ -57,6 +59,16 @@ export function registerTaskRoutes(
     const { taskId } = taskIdParamsSchema.parse(request.params);
     return getTaskDetail(prisma, request.authContext!, taskId);
   });
+
+  app.patch(
+    "/api/v1/tasks/:taskId/project",
+    { preHandler: authenticate },
+    async (request) => {
+      const { taskId } = taskIdParamsSchema.parse(request.params);
+      const body = moveTaskProjectSchema.parse(request.body ?? {});
+      return moveTaskToProject(prisma, request.authContext!, taskId, body.projectId);
+    }
+  );
 
   app.get(
     "/api/v1/tasks/:taskId/result",

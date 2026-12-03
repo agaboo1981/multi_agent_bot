@@ -2,7 +2,7 @@ import "dotenv/config";
 import { PrismaClient } from "@prisma/client";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { createHmac } from "node:crypto";
-import { buildApp } from "../../src/app.js";
+import { buildApp, type BuildAppOptions } from "../../src/app.js";
 
 export const TEST_INTERNAL_SECRET = "test-internal-s2s-secret-must-be-32-chars-minimum";
 
@@ -56,6 +56,10 @@ export function createTestPrisma(): PrismaClient {
 export async function resetDatabase(prisma: PrismaClient): Promise<void> {
   await prisma.$executeRawUnsafe(`
     TRUNCATE TABLE
+      file_processing_jobs,
+      workspace_files,
+      project_decisions,
+      project_contexts,
       billing_webhook_events,
       payment_transactions,
       usage_records,
@@ -75,6 +79,7 @@ export async function resetDatabase(prisma: PrismaClient): Promise<void> {
       specialist_tasks,
       messages,
       conversations,
+      projects,
       memory_events,
       memory_items,
       profile_facts,
@@ -89,7 +94,9 @@ export async function resetDatabase(prisma: PrismaClient): Promise<void> {
   `);
 }
 
-export async function setupTestApp(): Promise<TestContext> {
+export async function setupTestApp(
+  overrides: Partial<BuildAppOptions> = {}
+): Promise<TestContext> {
   const prisma = createTestPrisma();
   await prisma.$connect();
   await resetDatabase(prisma);
@@ -97,6 +104,7 @@ export async function setupTestApp(): Promise<TestContext> {
     prisma,
     clerkAuthResolver: testClerkResolver,
     internalServiceSecret: TEST_INTERNAL_SECRET,
+    ...overrides,
   });
   return { prisma, app };
 }

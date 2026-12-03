@@ -26,3 +26,7 @@ build/
 htmlcov/
 .ruff_cache/
 .venv/
+
+# Local object storage (dev)
+.local-object-storage/
+backend/api/.local-object-storage/

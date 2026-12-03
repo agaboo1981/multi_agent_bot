@@ -389,6 +389,7 @@ export async function processSpecialistTask(
     userId: task.userId,
     workspaceId: task.workspaceId,
     conversationId: task.conversationId,
+    ...(task.projectId ? { projectId: task.projectId } : {}),
     projectSlug: task.projectSlug,
     teamKey: team.key,
     assignedAgentRole: task.assignedAgentRole,

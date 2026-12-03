@@ -108,6 +108,7 @@ export async function resolveUserEntitlements(
     dailySettledAgg,
     dailyActiveReservedAgg,
     storageAgg,
+    fileStorageAgg,
   ] = await Promise.all([
     db.specialistTask.count({
       where: {
@@ -151,6 +152,15 @@ export async function resolveUserEntitlements(
       },
       _sum: { sizeBytes: true },
     }),
+    db.workspaceFile.aggregate({
+      where: {
+        userId,
+        workspaceId,
+        deletedAt: null,
+        status: { in: ["uploaded", "processing", "processed", "failed"] },
+      },
+      _sum: { sizeBytes: true },
+    }),
   ]);
 
   const serializedLimits = serializePlanEntitlement(effectivePlan.entitlements);
@@ -158,7 +168,8 @@ export async function resolveUserEntitlements(
   const dailyUsedUnits =
     (dailySettledAgg._sum.billedUnits ?? 0) +
     (dailyActiveReservedAgg._sum.reservedTotalUnits ?? 0);
-  const storageUsedBytes = storageAgg._sum.sizeBytes ?? 0;
+  const storageUsedBytes =
+    Number(storageAgg._sum.sizeBytes ?? 0) + Number(fileStorageAgg._sum.sizeBytes ?? 0);
   const availableAllowanceUnits = serializedAllowance.availableUnits;
   const availablePrepaidUnits = creditBalance.availableUnits;
 

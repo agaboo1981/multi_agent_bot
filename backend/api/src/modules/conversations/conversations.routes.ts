@@ -9,6 +9,7 @@ import {
   listConversationsQuery,
   listMessagesQuery,
   messageIdParamSchema,
+  moveProjectSchema,
   sendMessageSchema,
 } from "./conversations.schemas.js";
 import {
@@ -18,6 +19,7 @@ import {
   listConversations,
   listMessages,
   markAssistantMessageFailed,
+  moveConversationToProject,
   retryAssistantMessage,
   sendMessage,
 } from "./conversations.service.js";
@@ -29,8 +31,8 @@ export function registerConversationRoutes(
   twinReplyQueue?: Queue<TwinReplyJobData>
 ): void {
   app.get("/api/v1/conversations", { preHandler: authenticate }, async (request) => {
-    const { limit } = listConversationsQuery.parse(request.query);
-    const items = await listConversations(prisma, request.authContext!, limit);
+    const { limit, projectId } = listConversationsQuery.parse(request.query);
+    const items = await listConversations(prisma, request.authContext!, limit, projectId);
     return { items };
   });
 
@@ -49,6 +51,22 @@ export function registerConversationRoutes(
         prisma,
         request.authContext!,
         conversationId
+      );
+      return { conversation };
+    }
+  );
+
+  app.patch(
+    "/api/v1/conversations/:conversationId/project",
+    { preHandler: authenticate },
+    async (request) => {
+      const { conversationId } = conversationIdParamSchema.parse(request.params);
+      const body = moveProjectSchema.parse(request.body ?? {});
+      const conversation = await moveConversationToProject(
+        prisma,
+        request.authContext!,
+        conversationId,
+        body.projectId
       );
       return { conversation };
     }

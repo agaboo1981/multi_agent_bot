@@ -1,8 +1,10 @@
 import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
 import { z } from "zod";
+import { AppError } from "../../shared/errors.js";
 import { getOnboardingState } from "../onboarding/onboarding.service.js";
 import { getStructuredProfile } from "../profile/profile.service.js";
+import { buildProjectContext } from "../projects/projects.service.js";
 import { serializeMemoryItem } from "../memory/memory.service.js";
 
 const paramsSchema = z.object({
@@ -11,6 +13,13 @@ const paramsSchema = z.object({
 
 const querySchema = z.object({
   workspaceId: z.string().uuid(),
+  projectId: z.string().uuid().optional(),
+  query: z.string().trim().max(240).optional(),
+});
+
+const projectContextParamsSchema = z.object({
+  userId: z.string().uuid(),
+  projectId: z.string().uuid(),
 });
 
 export function registerInternalRoutes(
@@ -23,7 +32,7 @@ export function registerInternalRoutes(
     { preHandler: authenticateInternal },
     async (request, reply) => {
       const { userId } = paramsSchema.parse(request.params);
-      const { workspaceId } = querySchema.parse(request.query);
+      const { workspaceId, projectId, query } = querySchema.parse(request.query);
 
       const membership = await prisma.workspaceMembership.findFirst({
         where: {
@@ -52,6 +61,15 @@ export function registerInternalRoutes(
         email: membership.user.email,
       };
 
+      const projectContext = projectId
+        ? await buildProjectContext(prisma, {
+            userId,
+            workspaceId,
+            projectId,
+            query,
+          })
+        : undefined;
+
       const [profile, onboardingState, memorySettings, rawMemories] = await Promise.all([
         getStructuredProfile(prisma, authContext),
         getOnboardingState(prisma, authContext),
@@ -77,6 +95,7 @@ export function registerInternalRoutes(
 
       return {
         user: profile.user,
+        ...(projectContext ? { projectContext } : {}),
         workspaceId: profile.workspaceId,
         onboarding: {
           version: onboardingState.version,
@@ -106,6 +125,30 @@ export function registerInternalRoutes(
               checkInFrequencyDays: 7,
             },
       };
+    }
+  );
+
+  app.get(
+    "/internal/v1/users/:userId/projects/:projectId/context",
+    { preHandler: authenticateInternal },
+    async (request) => {
+      const { userId, projectId } = projectContextParamsSchema.parse(request.params);
+      const { workspaceId, query } = querySchema.parse(request.query);
+
+      const membership = await prisma.workspaceMembership.findFirst({
+        where: { userId, workspaceId, status: "active", user: { status: "active" } },
+        select: { id: true },
+      });
+      if (!membership) {
+        throw new AppError(403, "forbidden", "Active user workspace membership not found.");
+      }
+      const projectContext = await buildProjectContext(prisma, {
+        userId,
+        workspaceId,
+        projectId,
+        query,
+      });
+      return { userId, workspaceId, projectContext, ...projectContext };
     }
   );
 }

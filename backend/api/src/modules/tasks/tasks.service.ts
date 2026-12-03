@@ -10,6 +10,7 @@ import {
   type TaskOutputArtifact,
 } from "@prisma/client";
 import type { Queue } from "bullmq";
+import { requireOwnedProject } from "../projects/projects.service.js";
 import { AppError } from "../../shared/errors.js";
 import { redactJsonDetails, redactSensitiveText } from "../../shared/secret-guard.js";
 import type { AuthContext } from "../auth/auth.guard.js";
@@ -33,6 +34,7 @@ export function serializeTask(task: SpecialistTask) {
     userId: task.userId,
     workspaceId: task.workspaceId,
     conversationId: task.conversationId,
+    projectId: task.projectId,
     parentTaskId: task.parentTaskId,
     projectSlug: task.projectSlug,
     teamKey: task.teamKey,
@@ -161,6 +163,7 @@ export async function submitTaskThroughTwin(
     }
   }
 
+  let conversationProjectId: string | null = null;
   if (input.conversationId) {
     const conv = await prisma.conversation.findFirst({
       where: {
@@ -169,11 +172,21 @@ export async function submitTaskThroughTwin(
         workspaceId: auth.workspaceId,
         archivedAt: null,
       },
-      select: { id: true },
+      select: { id: true, projectId: true },
     });
     if (!conv) {
       throw new AppError(404, "conversation_not_found", "Conversation not found.");
     }
+    conversationProjectId = conv.projectId;
+  }
+
+  let resolvedProject: { id: string; slug: string } | null = null;
+  const requestedProjectId = input.projectId ?? conversationProjectId;
+  if (requestedProjectId) {
+    const project = await requireOwnedProject(prisma, auth, requestedProjectId, {
+      allowArchived: !input.projectId,
+    });
+    resolvedProject = { id: project.id, slug: project.slug };
   }
 
   let safeMemoryIds: string[] = [];
@@ -238,7 +251,8 @@ export async function submitTaskThroughTwin(
           userId: auth.userId,
           workspaceId: auth.workspaceId,
           conversationId: input.conversationId ?? null,
-          projectSlug: input.projectSlug ?? null,
+          projectId: resolvedProject?.id ?? null,
+          projectSlug: input.projectSlug ?? resolvedProject?.slug ?? null,
           teamKey: team.key,
           assignedAgentRole: evaluation.assignedAgentRole,
           objective: evaluation.objective,
@@ -480,9 +494,13 @@ export async function listTasks(
     teamKey?: SpecialistTeamKey;
     conversationId?: string;
     projectSlug?: string;
+    projectId?: string;
     limit: number;
   }
 ) {
+  if (query.projectId) {
+    await requireOwnedProject(prisma, auth, query.projectId, { allowArchived: true });
+  }
   await expireOverdueApprovals(prisma, {
     userId: auth.userId,
     workspaceId: auth.workspaceId,
@@ -496,6 +514,7 @@ export async function listTasks(
       ...(query.teamKey ? { teamKey: query.teamKey } : {}),
       ...(query.conversationId ? { conversationId: query.conversationId } : {}),
       ...(query.projectSlug ? { projectSlug: query.projectSlug } : {}),
+      ...(query.projectId ? { projectId: query.projectId } : {}),
     },
     orderBy: [{ createdAt: "desc" }],
     take: query.limit,
@@ -1039,4 +1058,27 @@ export async function resolveApproval(
     approval: serializeApproval(outcome.freshApproval),
     task: serializeTask(outcome.freshTask),
   };
+}
+
+export async function moveTaskToProject(
+  prisma: PrismaClient,
+  auth: AuthContext,
+  taskId: string,
+  projectId: string | null
+) {
+  const task = await prisma.specialistTask.findFirst({
+    where: { id: taskId, userId: auth.userId, workspaceId: auth.workspaceId },
+  });
+  if (!task) {
+    throw new AppError(404, "task_not_found", "Task not found.");
+  }
+  let slug: string | null = null;
+  if (projectId) {
+    slug = (await requireOwnedProject(prisma, auth, projectId)).slug;
+  }
+  const updated = await prisma.specialistTask.update({
+    where: { id: task.id },
+    data: { projectId, projectSlug: projectId ? slug : null },
+  });
+  return { task: serializeTask(updated) };
 }

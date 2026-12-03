@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import hashlib
+import inspect
 import json
 import math
 import re
@@ -500,6 +502,7 @@ def filter_twin_context_for_team(
         domains=filtered_domains,
         memories=list(ctx.memories),
         memory_settings=dict(ctx.memory_settings),
+        project_context=copy.deepcopy(ctx.project_context),
     )
 
 
@@ -929,6 +932,10 @@ class SpecialistTaskExecutor:
         task_id = str(payload.get("taskId") or payload.get("task_id") or "").strip()
         user_id = str(payload.get("userId") or payload.get("user_id") or "").strip()
         workspace_id = str(payload.get("workspaceId") or payload.get("workspace_id") or "").strip()
+        raw_project_id = payload.get("projectId") or payload.get("project_id")
+        clean_project_id = (
+            str(raw_project_id).strip() or None if raw_project_id is not None else None
+        )
         project_slug = payload.get("projectSlug") or payload.get("project_slug")
         team_key = str(payload.get("teamKey") or payload.get("team_key") or "").strip()
         raw_assigned_role = payload.get("assignedAgentRole") or payload.get("assigned_agent_role")
@@ -1059,10 +1066,40 @@ class SpecialistTaskExecutor:
 
         if self.orchestrator.twin_context_client is not None:
             try:
-                fetched_ctx = await self.orchestrator.twin_context_client.fetch_context(
-                    user_id=user_id,
-                    workspace_id=workspace_id,
-                )
+                fetch_fn = self.orchestrator.twin_context_client.fetch_context
+                fetch_kwargs: dict[str, Any] = {}
+                use_kw = True
+                try:
+                    sig = inspect.signature(fetch_fn)
+                    params = sig.parameters
+                    accepts_var_kw = any(
+                        p.kind == inspect.Parameter.VAR_KEYWORD
+                        for p in params.values()
+                    )
+                    if accepts_var_kw or "project_id" in params:
+                        fetch_kwargs["project_id"] = clean_project_id
+                    if accepts_var_kw or "query" in params:
+                        fetch_kwargs["query"] = objective[:240]
+                    use_kw = (
+                        "user_id" in params
+                        and "workspace_id" in params
+                        and params["user_id"].kind != inspect.Parameter.POSITIONAL_ONLY
+                        and params["workspace_id"].kind != inspect.Parameter.POSITIONAL_ONLY
+                    )
+                except (TypeError, ValueError):
+                    pass
+                if use_kw:
+                    fetched_ctx = await fetch_fn(
+                        user_id=user_id,
+                        workspace_id=workspace_id,
+                        **fetch_kwargs,
+                    )
+                else:
+                    fetched_ctx = await fetch_fn(
+                        user_id,
+                        workspace_id,
+                        **fetch_kwargs,
+                    )
                 twin_ctx = filter_twin_context_for_team(fetched_ctx, scoped_domains)
             except TwinContextError as exc:
                 return _fail_response(
@@ -1227,6 +1264,7 @@ class SpecialistTaskExecutor:
                 twin_user_id=exec_ctx.twin_user_id,
                 workspace_id=exec_ctx.workspace_id,
                 user_twin_context=exec_ctx.user_twin_context,
+                project_id=exec_ctx.project_id,
                 project_slug=exec_ctx.project_slug,
                 delegation_depth=next_depth,
                 call_stack=[*exec_ctx.call_stack, target_role_key],

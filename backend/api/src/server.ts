@@ -9,6 +9,11 @@ import {
 import { createFlutterwaveProvider } from "./modules/billing/payments/flutterwave.provider.js";
 import { createPaystackProvider } from "./modules/billing/payments/paystack.provider.js";
 import {
+  createFileProcessingQueue,
+  createFileProcessingWorker,
+} from "./modules/files/file-processing.queue.js";
+import { createObjectStorage } from "./modules/storage/storage.factory.js";
+import {
   createMemoryQueue,
   createMemoryWorker,
   defaultMemoryExtractor,
@@ -31,6 +36,8 @@ async function start(): Promise<void> {
   const twinReplyQueue = createTwinReplyQueue(env.REDIS_URL);
   const specialistTaskQueue = createSpecialistTaskQueue(env.REDIS_URL);
   const billingQueue = createBillingQueue(env.REDIS_URL);
+  const fileProcessingQueue = createFileProcessingQueue(env.REDIS_URL);
+  const storage = createObjectStorage(env);
 
   const paymentProviders = {
     paystack: createPaystackProvider({
@@ -50,6 +57,10 @@ async function start(): Promise<void> {
     twinReplyQueue,
     specialistTaskQueue,
     billingQueue,
+    fileProcessingQueue,
+    storage,
+    fileMaxUploadBytes: env.FILE_MAX_UPLOAD_BYTES,
+    fileSignedUrlTtlSeconds: env.FILE_SIGNED_URL_TTL_SECONDS,
     paymentProviders,
     defaultPaymentProvider: env.DEFAULT_PAYMENT_PROVIDER,
     corsOrigins: env.CORS_ORIGINS,
@@ -75,6 +86,7 @@ async function start(): Promise<void> {
     env.REDIS_URL
   );
   const billingWorker = createBillingWorker(prisma, env.REDIS_URL);
+  const fileProcessingWorker = createFileProcessingWorker(prisma, storage, env.REDIS_URL);
 
   await billingQueue.upsertJobScheduler(
     "billing-maintenance-sweep",
@@ -86,6 +98,7 @@ async function start(): Promise<void> {
   );
 
   const shutdown = async () => {
+    await fileProcessingWorker.close();
     await billingWorker.close();
     await specialistTaskWorker.close();
     await twinReplyWorker.close();

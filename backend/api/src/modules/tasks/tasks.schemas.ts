@@ -32,6 +32,7 @@ export const createTaskSchema = z.object({
   request: z.string().trim().min(1).max(8000),
   teamKey: z.enum(PREBUILT_TEAM_KEYS).optional(),
   conversationId: z.string().uuid().optional(),
+  projectId: z.string().uuid().optional(),
   projectSlug: z.string().trim().min(1).max(100).optional(),
   acceptanceCriteria: z.array(z.string().trim().min(1).max(400)).max(10).optional(),
   contextRefs: z
@@ -52,6 +53,7 @@ export const listTasksQuerySchema = z.object({
   teamKey: z.enum(PREBUILT_TEAM_KEYS).optional(),
   conversationId: z.string().uuid().optional(),
   projectSlug: z.string().trim().min(1).max(120).optional(),
+  projectId: z.string().uuid().optional(),
   limit: z.coerce.number().int().min(1).max(100).default(20),
 });
 
@@ -100,3 +102,7 @@ export const specialistResultSchema = z.object({
 });
 
 export type SpecialistResultPayload = z.infer<typeof specialistResultSchema>;
+
+export const moveTaskProjectSchema = z.object({
+  projectId: z.string().uuid().nullable(),
+});

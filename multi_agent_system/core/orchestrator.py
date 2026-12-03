@@ -1787,6 +1787,7 @@ class Orchestrator:
             twin_user_id=ctx.twin_user_id,
             workspace_id=ctx.workspace_id,
             user_twin_context=ctx.user_twin_context,
+            project_id=ctx.project_id,
             project_slug=ctx.project_slug,
             delegation_depth=next_depth,
             call_stack=[*ctx.call_stack, target],
@@ -1856,6 +1857,7 @@ class Orchestrator:
         user_twin_context: UserTwinContext | None = None,
         channel: str = "telegram",
         model_policy: dict[str, Any] | None = None,
+        project_id: str | None = None,
     ) -> tuple[TaskRecord, AgentExecutionResult]:
         """Create and run a tracked task routed by default through the Central Manager."""
         target = agent_name.lower().strip()
@@ -1872,6 +1874,9 @@ class Orchestrator:
             if policy_max_token_budget is not None
             else None
         )
+        clean_project_id = (
+            str(project_id).strip() or None if project_id is not None else None
+        )
 
         task = self.tasks.create_task(
             user_instruction=instruction,
@@ -1886,6 +1891,7 @@ class Orchestrator:
             twin_user_id=twin_user_id,
             workspace_id=workspace_id,
             user_twin_context=user_twin_context,
+            project_id=clean_project_id,
             project_slug=project_slug,
             delegation_depth=0,
             call_stack=[target],

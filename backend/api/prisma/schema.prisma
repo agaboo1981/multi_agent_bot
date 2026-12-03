@@ -162,6 +162,37 @@ enum WebhookEventStatus {
   failed
 }
 
+enum ProjectStatus {
+  active
+  paused
+  completed
+  archived
+}
+
+enum ProjectDecisionStatus {
+  active
+  superseded
+  revoked
+}
+
+enum FileUploadStatus {
+  pending_upload
+  uploaded
+  processing
+  processed
+  failed
+  deleting
+  deleted
+}
+
+enum FileProcessingStatus {
+  queued
+  processing
+  completed
+  failed
+  skipped
+}
+
 model User {
   id          String   @id @default(uuid()) @db.Uuid
   clerkUserId String   @unique @map("clerk_user_id")
@@ -171,40 +202,50 @@ model User {
   createdAt   DateTime @default(now()) @map("created_at")
   updatedAt   DateTime @updatedAt @map("updated_at")
 
-  ownedWorkspaces      Workspace[]           @relation("WorkspaceOwner")
-  memberships          WorkspaceMembership[]
-  profile              UserProfile?
-  onboardingAnswers    OnboardingAnswer[]
-  profileFacts         ProfileFact[]
-  memoryItems          MemoryItem[]
-  memoryEvents         MemoryEvent[]
-  memorySettings       UserMemorySettings?
-  conversations        Conversation[]
-  messages             Message[]
-  specialistTasks      SpecialistTask[]
-  taskApprovals        TaskApproval[]        @relation("TaskApprovalOwner")
-  decidedTaskApprovals TaskApproval[]        @relation("TaskApprovalDecider")
-  taskEvents           TaskEvent[]
-  taskOutputArtifacts  TaskOutputArtifact[]
-  subscriptions        Subscription[]
-  subscriptionEvents   SubscriptionEvent[]
-  allowancePeriods     AllowancePeriod[]
-  creditAccounts       CreditAccount[]
-  creditLedgerEntries  CreditLedgerEntry[]
-  usageReservations    UsageReservation[]
-  usageRecords         UsageRecord[]
-  paymentTransactions  PaymentTransaction[]
+  ownedWorkspaces        Workspace[]           @relation("WorkspaceOwner")
+  memberships            WorkspaceMembership[]
+  profile                UserProfile?
+  onboardingAnswers      OnboardingAnswer[]
+  profileFacts           ProfileFact[]
+  memoryItems            MemoryItem[]
+  memoryEvents           MemoryEvent[]
+  memorySettings         UserMemorySettings?
+  conversations          Conversation[]
+  messages               Message[]
+  specialistTasks        SpecialistTask[]
+  taskApprovals          TaskApproval[]        @relation("TaskApprovalOwner")
+  decidedTaskApprovals   TaskApproval[]        @relation("TaskApprovalDecider")
+  taskEvents             TaskEvent[]
+  taskOutputArtifacts    TaskOutputArtifact[]
+  subscriptions          Subscription[]
+  subscriptionEvents     SubscriptionEvent[]
+  allowancePeriods       AllowancePeriod[]
+  creditAccounts         CreditAccount[]
+  creditLedgerEntries    CreditLedgerEntry[]
+  usageReservations      UsageReservation[]
+  usageRecords           UsageRecord[]
+  paymentTransactions    PaymentTransaction[]
+  ownedProjects          Project[]             @relation("ProjectOwner")
+  projectContexts        ProjectContext[]      @relation("ProjectContextOwner")
+  updatedProjectContexts ProjectContext[]      @relation("ProjectContextUpdater")
+  projectDecisions       ProjectDecision[]
+  files                  WorkspaceFile[]
+  fileProcessingJobs     FileProcessingJob[]
 
   @@map("users")
 }
 
 model Workspace {
-  id          String   @id @default(uuid()) @db.Uuid
-  slug        String   @unique
-  name        String
-  ownerUserId String   @map("owner_user_id") @db.Uuid
-  createdAt   DateTime @default(now()) @map("created_at")
-  updatedAt   DateTime @updatedAt @map("updated_at")
+  id           String    @id @default(uuid()) @db.Uuid
+  slug         String    @unique
+  name         String
+  description  String?   @db.Text
+  type         String    @default("personal") @db.VarChar(32)
+  settingsJson Json      @default("{}") @map("settings_json")
+  archivedAt   DateTime? @map("archived_at")
+  ownerUserId  String    @map("owner_user_id") @db.Uuid
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
 
   owner               User                  @relation("WorkspaceOwner", fields: [ownerUserId], references: [id], onDelete: Cascade)
   memberships         WorkspaceMembership[]
@@ -228,18 +269,25 @@ model Workspace {
   usageReservations   UsageReservation[]
   usageRecords        UsageRecord[]
   paymentTransactions PaymentTransaction[]
+  projects            Project[]
+  projectContexts     ProjectContext[]
+  projectDecisions    ProjectDecision[]
+  files               WorkspaceFile[]
+  fileProcessingJobs  FileProcessingJob[]
 
   @@index([ownerUserId])
   @@map("workspaces")
 }
 
 model WorkspaceMembership {
-  id          String   @id @default(uuid()) @db.Uuid
-  workspaceId String   @map("workspace_id") @db.Uuid
-  userId      String   @map("user_id") @db.Uuid
-  role        String   @default("owner")
-  status      String   @default("active")
-  createdAt   DateTime @default(now()) @map("created_at")
+  id              String   @id @default(uuid()) @db.Uuid
+  workspaceId     String   @map("workspace_id") @db.Uuid
+  userId          String   @map("user_id") @db.Uuid
+  role            String   @default("owner")
+  status          String   @default("active")
+  permissionsJson Json     @default("{}") @map("permissions_json")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at")
 
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -409,6 +457,7 @@ model Conversation {
   id            String    @id @default(uuid()) @db.Uuid
   userId        String    @map("user_id") @db.Uuid
   workspaceId   String    @map("workspace_id") @db.Uuid
+  projectId     String?   @map("project_id") @db.Uuid
   title         String?   @db.VarChar(200)
   lastMessageAt DateTime? @map("last_message_at")
   createdAt     DateTime  @default(now()) @map("created_at")
@@ -417,11 +466,13 @@ model Conversation {
 
   user            User             @relation(fields: [userId], references: [id], onDelete: Cascade)
   workspace       Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  project         Project?         @relation(fields: [projectId], references: [id], onDelete: SetNull)
   messages        Message[]
   specialistTasks SpecialistTask[]
   usageRecords    UsageRecord[]
 
   @@index([userId, workspaceId, lastMessageAt])
+  @@index([workspaceId, projectId])
   @@map("conversations")
 }
 
@@ -454,6 +505,7 @@ model SpecialistTask {
   workspaceId            String               @map("workspace_id") @db.Uuid
   conversationId         String?              @map("conversation_id") @db.Uuid
   parentTaskId           String?              @map("parent_task_id") @db.Uuid
+  projectId              String?              @map("project_id") @db.Uuid
   projectSlug            String?              @map("project_slug") @db.VarChar(120)
   teamKey                String               @map("team_key") @db.VarChar(64)
   assignedAgentRole      String               @map("assigned_agent_role") @db.VarChar(100)
@@ -482,15 +534,18 @@ model SpecialistTask {
   user         User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
   workspace    Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   conversation Conversation?        @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+  project      Project?             @relation(fields: [projectId], references: [id], onDelete: SetNull)
   parentTask   SpecialistTask?      @relation("TaskHierarchy", fields: [parentTaskId], references: [id], onDelete: SetNull)
   subtasks     SpecialistTask[]     @relation("TaskHierarchy")
   approvals    TaskApproval[]
   events       TaskEvent[]
   artifacts    TaskOutputArtifact[]
   usageRecords UsageRecord[]
+  files        WorkspaceFile[]
 
   @@unique([userId, idempotencyKey])
   @@index([userId, workspaceId, status, createdAt])
+  @@index([workspaceId, projectId])
   @@index([parentTaskId])
   @@index([conversationId])
   @@map("specialist_tasks")
@@ -942,6 +997,153 @@ model ModelPricingRate {
   @@unique([provider, model, effectiveFrom])
   @@index([provider, model, isActive])
   @@map("model_pricing_rates")
+}
+
+model Project {
+  id             String         @id @default(uuid()) @db.Uuid
+  workspaceId    String         @map("workspace_id") @db.Uuid
+  ownerUserId    String         @map("owner_user_id") @db.Uuid
+  slug           String         @db.VarChar(120)
+  name           String         @db.VarChar(160)
+  description    String?        @db.Text
+  status         ProjectStatus  @default(active)
+  previousStatus ProjectStatus? @map("previous_status")
+  instructions   String?        @db.Text
+  archivedAt     DateTime?      @map("archived_at")
+  deletedAt      DateTime?      @map("deleted_at")
+  createdAt      DateTime       @default(now()) @map("created_at")
+  updatedAt      DateTime       @updatedAt @map("updated_at")
+
+  workspace          Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  owner              User                @relation("ProjectOwner", fields: [ownerUserId], references: [id], onDelete: Cascade)
+  context            ProjectContext?
+  decisions          ProjectDecision[]
+  conversations      Conversation[]
+  specialistTasks    SpecialistTask[]
+  files              WorkspaceFile[]
+  fileProcessingJobs FileProcessingJob[]
+
+  @@unique([workspaceId, slug])
+  @@index([workspaceId, status, deletedAt])
+  @@index([ownerUserId, workspaceId])
+  @@map("projects")
+}
+
+model ProjectContext {
+  id                  String   @id @default(uuid()) @db.Uuid
+  projectId           String   @unique @map("project_id") @db.Uuid
+  workspaceId         String   @map("workspace_id") @db.Uuid
+  userId              String   @map("user_id") @db.Uuid
+  objectives          String?  @db.Text
+  background          String?  @db.Text
+  constraints         String?  @db.Text
+  requirements        String?  @db.Text
+  workingInstructions String?  @map("working_instructions") @db.Text
+  milestonesJson      Json     @default("[]") @map("milestones_json")
+  version             Int      @default(1)
+  updatedByUserId     String?  @map("updated_by_user_id") @db.Uuid
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  project       Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  workspace     Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user          User      @relation("ProjectContextOwner", fields: [userId], references: [id], onDelete: Cascade)
+  updatedByUser User?     @relation("ProjectContextUpdater", fields: [updatedByUserId], references: [id], onDelete: SetNull)
+
+  @@map("project_contexts")
+}
+
+model ProjectDecision {
+  id             String                @id @default(uuid()) @db.Uuid
+  projectId      String                @map("project_id") @db.Uuid
+  workspaceId    String                @map("workspace_id") @db.Uuid
+  userId         String                @map("user_id") @db.Uuid
+  title          String                @db.VarChar(200)
+  decision       String                @db.Text
+  rationale      String?               @db.Text
+  status         ProjectDecisionStatus @default(active)
+  supersededById String?               @map("superseded_by_id") @db.Uuid
+  createdAt      DateTime              @default(now()) @map("created_at")
+  updatedAt      DateTime              @updatedAt @map("updated_at")
+
+  project      Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  workspace    Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user         User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  supersededBy ProjectDecision?  @relation("ProjectDecisionHistory", fields: [supersededById], references: [id], onDelete: SetNull)
+  supersedes   ProjectDecision[] @relation("ProjectDecisionHistory")
+
+  @@index([projectId, status, createdAt])
+  @@map("project_decisions")
+}
+
+model WorkspaceFile {
+  id                    String               @id @default(uuid()) @db.Uuid
+  workspaceId           String               @map("workspace_id") @db.Uuid
+  userId                String               @map("user_id") @db.Uuid
+  projectId             String?              @map("project_id") @db.Uuid
+  specialistTaskId      String?              @map("specialist_task_id") @db.Uuid
+  originalFilename      String               @map("original_filename") @db.VarChar(255)
+  sanitizedFilename     String               @map("sanitized_filename") @db.VarChar(255)
+  mimeType              String               @map("mime_type") @db.VarChar(120)
+  detectedMimeType      String?              @map("detected_mime_type") @db.VarChar(120)
+  extension             String               @db.VarChar(20)
+  sizeBytes             BigInt               @map("size_bytes")
+  checksumSha256        String?              @map("checksum_sha256") @db.VarChar(64)
+  storageProvider       String               @map("storage_provider") @db.VarChar(32)
+  storageBucket         String               @map("storage_bucket") @db.VarChar(120)
+  storageKey            String               @unique @map("storage_key") @db.VarChar(500)
+  status                FileUploadStatus     @default(pending_upload)
+  processingStatus      FileProcessingStatus @default(queued) @map("processing_status")
+  extractedText         String?              @map("extracted_text") @db.Text
+  extractedSummary      String?              @map("extracted_summary") @db.Text
+  extractedMetadataJson Json                 @default("{}") @map("extracted_metadata_json")
+  processingError       String?              @map("processing_error") @db.Text
+  uploadExpiresAt       DateTime?            @map("upload_expires_at")
+  uploadedAt            DateTime?            @map("uploaded_at")
+  processedAt           DateTime?            @map("processed_at")
+  deletedAt             DateTime?            @map("deleted_at")
+  createdAt             DateTime             @default(now()) @map("created_at")
+  updatedAt             DateTime             @updatedAt @map("updated_at")
+
+  workspace      Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user           User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project        Project?            @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  specialistTask SpecialistTask?     @relation(fields: [specialistTaskId], references: [id], onDelete: SetNull)
+  processingJobs FileProcessingJob[]
+
+  @@index([workspaceId, userId, deletedAt, createdAt])
+  @@index([workspaceId, projectId, deletedAt])
+  @@index([status, uploadExpiresAt])
+  @@map("workspace_files")
+}
+
+model FileProcessingJob {
+  id             String               @id @default(uuid()) @db.Uuid
+  fileId         String               @map("file_id") @db.Uuid
+  workspaceId    String               @map("workspace_id") @db.Uuid
+  userId         String               @map("user_id") @db.Uuid
+  projectId      String?              @map("project_id") @db.Uuid
+  idempotencyKey String               @map("idempotency_key") @db.VarChar(160)
+  status         FileProcessingStatus @default(queued)
+  attempts       Int                  @default(0)
+  maxAttempts    Int                  @default(3) @map("max_attempts")
+  errorCode      String?              @map("error_code") @db.VarChar(80)
+  errorMessage   String?              @map("error_message") @db.Text
+  startedAt      DateTime?            @map("started_at")
+  completedAt    DateTime?            @map("completed_at")
+  durationMs     Int?                 @map("duration_ms")
+  createdAt      DateTime             @default(now()) @map("created_at")
+  updatedAt      DateTime             @updatedAt @map("updated_at")
+
+  file      WorkspaceFile @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  workspace Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project   Project?      @relation(fields: [projectId], references: [id], onDelete: SetNull)
+
+  @@unique([fileId, idempotencyKey])
+  @@index([fileId, createdAt])
+  @@index([workspaceId, userId, status])
+  @@map("file_processing_jobs")
 }
 
 

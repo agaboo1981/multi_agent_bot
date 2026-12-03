@@ -38,6 +38,7 @@ class TwinRespondPayload(BaseModel):
     workspace_id: str = Field(alias="workspaceId", min_length=1)
     conversation_id: str = Field(alias="conversationId", min_length=1)
     message_id: str = Field(alias="messageId", min_length=1)
+    project_id: str | None = Field(default=None, alias="projectId")
     message: str = Field(min_length=1)
     history: list[HistoryMessage] = Field(default_factory=list)
     model_policy: ModelPolicyPayload | None = Field(default=None, alias="modelPolicy")
@@ -66,6 +67,7 @@ class SpecialistTaskExecutePayload(BaseModel):
     user_id: str = Field(alias="userId", min_length=1)
     workspace_id: str = Field(alias="workspaceId", min_length=1)
     conversation_id: str | None = Field(default=None, alias="conversationId")
+    project_id: str | None = Field(default=None, alias="projectId")
     project_slug: str | None = Field(default=None, alias="projectSlug")
     team_key: str = Field(alias="teamKey", min_length=1)
     assigned_agent_role: str | None = Field(default=None, alias="assignedAgentRole")
@@ -145,6 +147,7 @@ def create_internal_app(orchestrator: Orchestrator, secret: str) -> FastAPI:
             "workspace_id": payload.workspace_id,
             "channel": "web",
             "model_policy": policy_dict,
+            "project_id": payload.project_id,
         }
         try:
             sig = inspect.signature(orchestrator.execute_task)
@@ -152,8 +155,10 @@ def create_internal_app(orchestrator: Orchestrator, secret: str) -> FastAPI:
             accepts_var_kw = any(
                 p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
             )
-            if not accepts_var_kw and "model_policy" not in params:
-                exec_kwargs.pop("model_policy", None)
+            if not accepts_var_kw:
+                for optional_key in ("model_policy", "project_id"):
+                    if optional_key not in params:
+                        exec_kwargs.pop(optional_key, None)
         except (TypeError, ValueError):
             pass
 

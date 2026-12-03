@@ -8,6 +8,7 @@ import {
   releaseUsageReservationByReference,
   reserveUsageBudget,
 } from "../billing/usage.service.js";
+import { requireOwnedProject } from "../projects/projects.service.js";
 import type { ConversationDTO, MessageDTO } from "./conversations.schemas.js";
 
 function serializeMessage(msg: Message): MessageDTO {
@@ -30,6 +31,7 @@ function serializeConversation(
 ): ConversationDTO {
   return {
     id: conv.id,
+    projectId: conv.projectId,
     title: conv.title,
     createdAt: conv.createdAt.toISOString(),
     lastMessageAt: conv.lastMessageAt ? conv.lastMessageAt.toISOString() : null,
@@ -59,13 +61,18 @@ export async function getOwnedConversation(
 export async function listConversations(
   prisma: PrismaClient,
   auth: AuthContext,
-  limit = 20
+  limit = 20,
+  projectId?: string
 ): Promise<ConversationDTO[]> {
+  if (projectId) {
+    await requireOwnedProject(prisma, auth, projectId, { allowArchived: true });
+  }
   const rows = await prisma.conversation.findMany({
     where: {
       userId: auth.userId,
       workspaceId: auth.workspaceId,
       archivedAt: null,
+      ...(projectId ? { projectId } : {}),
     },
     orderBy: [
       { lastMessageAt: { sort: "desc", nulls: "last" } },
@@ -95,13 +102,17 @@ export async function listConversations(
 export async function createConversation(
   prisma: PrismaClient,
   auth: AuthContext,
-  input: { title?: string }
+  input: { title?: string; projectId?: string }
 ): Promise<ConversationDTO> {
+  if (input.projectId) {
+    await requireOwnedProject(prisma, auth, input.projectId);
+  }
   const conv = await prisma.conversation.create({
     data: {
       userId: auth.userId,
       workspaceId: auth.workspaceId,
       title: input.title?.trim() || null,
+      projectId: input.projectId ?? null,
     },
   });
   return serializeConversation(conv, null);
@@ -383,4 +394,21 @@ export async function retryAssistantMessage(
   });
 
   return serializeMessage(updated);
+}
+
+export async function moveConversationToProject(
+  prisma: PrismaClient,
+  auth: AuthContext,
+  conversationId: string,
+  projectId: string | null
+): Promise<ConversationDTO> {
+  const conv = await getOwnedConversation(prisma, auth, conversationId);
+  if (projectId) {
+    await requireOwnedProject(prisma, auth, projectId);
+  }
+  const updated = await prisma.conversation.update({
+    where: { id: conv.id },
+    data: { projectId },
+  });
+  return serializeConversation(updated, null);
 }
