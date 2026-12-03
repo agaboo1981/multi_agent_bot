@@ -10,6 +10,8 @@ import {
   type ClerkAuthResolver,
 } from "./modules/auth/auth.guard.js";
 import { registerAuthRoutes } from "./modules/auth/auth.routes.js";
+import { createInternalAuthGuard } from "./modules/internal/internal-auth.guard.js";
+import { registerInternalRoutes } from "./modules/internal/internal.routes.js";
 import { registerOnboardingRoutes } from "./modules/onboarding/onboarding.routes.js";
 import { registerProfileRoutes } from "./modules/profile/profile.routes.js";
 import { AppError } from "./shared/errors.js";
@@ -17,6 +19,7 @@ import { AppError } from "./shared/errors.js";
 export interface BuildAppOptions {
   prisma?: PrismaClient;
   clerkAuthResolver?: ClerkAuthResolver;
+  internalServiceSecret?: string;
 }
 
 export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyInstance> {
@@ -72,10 +75,14 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     prisma,
     options.clerkAuthResolver ?? defaultClerkAuthResolver
   );
+  const authenticateInternal = createInternalAuthGuard(
+    options.internalServiceSecret ?? process.env.INTERNAL_SERVICE_SECRET
+  );
 
   registerAuthRoutes(app, prisma, authenticate);
   registerOnboardingRoutes(app, prisma, authenticate);
   registerProfileRoutes(app, prisma, authenticate);
+  registerInternalRoutes(app, prisma, authenticateInternal);
 
   return app;
 }

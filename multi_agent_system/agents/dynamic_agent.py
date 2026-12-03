@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from multi_agent_system.agents.base_agent import BaseAgent, ToolBinding
 from multi_agent_system.core.agent_registry import AgentSpec
 from multi_agent_system.core.model_gateway import ModelGateway
@@ -25,6 +27,7 @@ class DynamicAgent(BaseAgent):
         permissions: PermissionManager,
         tool_registry: dict[str, ToolBinding],
         cortex_memory: CortexMemoryEngine | None = None,
+        twin_context_client: Any | None = None,
     ) -> None:
         super().__init__(
             gateway=gateway,
@@ -34,6 +37,7 @@ class DynamicAgent(BaseAgent):
             permissions=permissions,
             tool_registry=tool_registry,
             cortex_memory=cortex_memory,
+            twin_context_client=twin_context_client,
         )
         self.spec = spec
         self.name = spec.agent_id

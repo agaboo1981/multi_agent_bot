@@ -1,0 +1,94 @@
+import type { PrismaClient } from "@prisma/client";
+import type { FastifyInstance, preHandlerHookHandler } from "fastify";
+import { z } from "zod";
+import { getOnboardingState } from "../onboarding/onboarding.service.js";
+import { getStructuredProfile } from "../profile/profile.service.js";
+
+const paramsSchema = z.object({
+  userId: z.string().uuid(),
+});
+
+const querySchema = z.object({
+  workspaceId: z.string().uuid(),
+});
+
+export function registerInternalRoutes(
+  app: FastifyInstance,
+  prisma: PrismaClient,
+  authenticateInternal: preHandlerHookHandler
+): void {
+  app.get(
+    "/internal/v1/users/:userId/twin-context",
+    { preHandler: authenticateInternal },
+    async (request, reply) => {
+      const { userId } = paramsSchema.parse(request.params);
+      const { workspaceId } = querySchema.parse(request.query);
+
+      const membership = await prisma.workspaceMembership.findFirst({
+        where: {
+          userId,
+          workspaceId,
+          status: "active",
+          user: { status: "active" },
+        },
+        include: {
+          user: true,
+        },
+      });
+
+      if (!membership) {
+        return reply.code(403).send({
+          error: "forbidden",
+          message: "Active user workspace membership not found.",
+        });
+      }
+
+      const authContext = {
+        userId: membership.user.id,
+        clerkUserId: membership.user.clerkUserId,
+        workspaceId: membership.workspaceId,
+        role: membership.role,
+        email: membership.user.email,
+      };
+
+      const [profile, onboardingState, memorySettings] = await Promise.all([
+        getStructuredProfile(prisma, authContext),
+        getOnboardingState(prisma, authContext),
+        prisma.userMemorySettings.findUnique({
+          where: { userId: authContext.userId },
+        }),
+      ]);
+
+      return {
+        user: profile.user,
+        workspaceId: profile.workspaceId,
+        onboarding: {
+          version: onboardingState.version,
+          status: onboardingState.progress.onboardingStatus,
+          completedAt: profile.onboardingCompletedAt,
+          answeredCount: onboardingState.progress.answeredCount,
+          skippedCount: onboardingState.progress.skippedCount,
+          totalQuestions: onboardingState.progress.totalQuestions,
+          answeredQuestionKeys: onboardingState.answers
+            .filter((a) => !a.skipped)
+            .map((a) => a.questionKey),
+          missingRequiredKeys: onboardingState.progress.missingRequiredKeys,
+        },
+        domains: profile.domains,
+        memorySettings: memorySettings
+          ? {
+              automaticMemoryEnabled: memorySettings.automaticMemoryEnabled,
+              askBeforeSensitive: memorySettings.askBeforeSensitive,
+              checkInsEnabled: memorySettings.checkInsEnabled,
+              checkInFrequencyDays: memorySettings.checkInFrequencyDays,
+            }
+          : {
+              automaticMemoryEnabled: true,
+              askBeforeSensitive: true,
+              checkInsEnabled: true,
+              checkInFrequencyDays: 7,
+            },
+      };
+    }
+  );
+}

@@ -36,6 +36,7 @@ from multi_agent_system.core.content_studio import ContentStudio
 from multi_agent_system.core.security_audit import SecurityAuditLogger
 from multi_agent_system.core.self_improvement import SelfImprovementEngine
 from multi_agent_system.core.task_manager import TaskManager, TaskRecord, TaskStatus
+from multi_agent_system.core.user_twin_context import UserTwinContext, UserTwinContextClient
 from multi_agent_system.execution.sandbox import DisabledExecutionRunner
 from multi_agent_system.files.file_manager import FileManager
 from multi_agent_system.integrations.bot_factory import TelegramBotFactory
@@ -62,11 +63,13 @@ class Orchestrator:
         secrets: SecretManager,
         db: DatabaseManager,
         gateway: ModelGateway | None = None,
+        twin_context_client: UserTwinContextClient | None = None,
     ) -> None:
         self.settings = settings
         self.secrets = secrets
         self.db = db
         self.secrets.load_vault_secrets(db)
+        self.twin_context_client = twin_context_client or UserTwinContextClient.from_env()
 
         self.memory = SQLiteMemoryManager(db=db, secrets=secrets)
         self.cortex = CortexMemoryEngine(settings=settings, db=db, secrets=secrets)
@@ -137,6 +140,7 @@ class Orchestrator:
             permissions=self.permissions,
             tool_registry=self.tool_registry,
             cortex_memory=self.cortex,
+            twin_context_client=self.twin_context_client,
         )
         self.self_improvement.load_active_generated_tools(
             self.tool_registry, self.manager.permitted_tool_names
@@ -175,6 +179,7 @@ class Orchestrator:
             permissions=self.permissions,
             tool_registry=self.tool_registry,
             cortex_memory=self.cortex,
+            twin_context_client=self.twin_context_client,
         )
         self.agents[spec.agent_id] = worker
         return worker
@@ -1636,6 +1641,9 @@ class Orchestrator:
             task_id=ctx.task_id,
             session_id=f"{ctx.session_id}:{target}",
             user_id=ctx.user_id,
+            twin_user_id=ctx.twin_user_id,
+            workspace_id=ctx.workspace_id,
+            user_twin_context=ctx.user_twin_context,
             project_slug=ctx.project_slug,
             delegation_depth=next_depth,
             call_stack=[*ctx.call_stack, target],
@@ -1692,6 +1700,9 @@ class Orchestrator:
         session_id: str = "telegram_main",
         project_slug: str | None = None,
         progress_callback: Callable[[str], Awaitable[None]] | None = None,
+        twin_user_id: str | None = None,
+        workspace_id: str | None = None,
+        user_twin_context: UserTwinContext | None = None,
     ) -> tuple[TaskRecord, AgentExecutionResult]:
         """Create and run a tracked task routed by default through the Central Manager."""
         target = agent_name.lower().strip()
@@ -1709,6 +1720,9 @@ class Orchestrator:
             task_id=task.task_id,
             session_id=session_id,
             user_id=user_id,
+            twin_user_id=twin_user_id,
+            workspace_id=workspace_id,
+            user_twin_context=user_twin_context,
             project_slug=project_slug,
             delegation_depth=0,
             call_stack=[target],

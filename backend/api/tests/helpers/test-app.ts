@@ -1,7 +1,10 @@
 import "dotenv/config";
 import { PrismaClient } from "@prisma/client";
 import type { FastifyInstance, FastifyRequest } from "fastify";
+import { createHmac } from "node:crypto";
 import { buildApp } from "../../src/app.js";
+
+export const TEST_INTERNAL_SECRET = "test-internal-s2s-secret-must-be-32-chars-minimum";
 
 export interface TestContext {
   prisma: PrismaClient;
@@ -74,8 +77,23 @@ export async function setupTestApp(): Promise<TestContext> {
   const app = await buildApp({
     prisma,
     clerkAuthResolver: testClerkResolver,
+    internalServiceSecret: TEST_INTERNAL_SECRET,
   });
   return { prisma, app };
+}
+
+export function signTestInternalRequest(
+  method: string,
+  url: string,
+  timestampSeconds = Math.floor(Date.now() / 1000),
+  secret = TEST_INTERNAL_SECRET
+): Record<string, string> {
+  const payload = `${timestampSeconds}.${method.toUpperCase()}.${url}`;
+  const signature = createHmac("sha256", secret).update(payload).digest("hex");
+  return {
+    "x-internal-timestamp": String(timestampSeconds),
+    "x-internal-signature": signature,
+  };
 }
 
 export async function registerTestUser(
