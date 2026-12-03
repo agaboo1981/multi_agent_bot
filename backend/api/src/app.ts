@@ -13,6 +13,7 @@ import {
 import { registerAuthRoutes } from "./modules/auth/auth.routes.js";
 import { createInternalAuthGuard } from "./modules/internal/internal-auth.guard.js";
 import { registerInternalRoutes } from "./modules/internal/internal.routes.js";
+import { registerLearningRoutes } from "./modules/learning/learning.routes.js";
 import {
   createMemoryQueue,
   type ConversationMemoryJobData,
@@ -99,6 +100,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   registerOnboardingRoutes(app, prisma, authenticate);
   registerProfileRoutes(app, prisma, authenticate);
   registerMemoryRoutes(app, prisma, authenticate, memoryQueue);
+  registerLearningRoutes(app, prisma, authenticate);
   registerInternalRoutes(app, prisma, authenticateInternal);
 
   return app;
