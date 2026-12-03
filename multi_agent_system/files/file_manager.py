@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,6 +25,41 @@ ALLOWED_EXTENSIONS = {
     ".py",
     ".yaml",
     ".yml",
+}
+
+TENANT_WRITABLE_EXTENSIONS = {
+    ".txt",
+    ".md",
+    ".json",
+    ".csv",
+    ".yaml",
+    ".yml",
+    ".py",
+    ".html",
+    ".css",
+    ".js",
+    ".ts",
+    ".tsx",
+}
+
+_TENANT_SEGMENT_RE = re.compile(r"^[a-zA-Z0-9_-]{1,80}$")
+
+_MIME_TYPES: dict[str, str] = {
+    ".md": "text/markdown",
+    ".txt": "text/plain",
+    ".json": "application/json",
+    ".csv": "text/csv",
+    ".yaml": "application/yaml",
+    ".yml": "application/yaml",
+    ".py": "text/x-python",
+    ".html": "text/html",
+    ".css": "text/css",
+    ".js": "application/javascript",
+    ".ts": "text/typescript",
+    ".tsx": "text/tsx",
+    ".pdf": "application/pdf",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 }
 
 
@@ -102,27 +138,11 @@ class FileManager:
         dest.write_bytes(data)
         return dest
 
-    def read_document(
-        self,
-        filename_or_path: str,
-        bucket: str = "uploads",
-        max_chars: int = 20000,
+    def _extract_file_result(
+        self, path: Path, ext: str, max_chars: int
     ) -> FileReadResult:
-        """Read and extract text/tabular summary from PDF, DOCX, TXT, MD, CSV, or XLSX."""
-        path = self.resolve_safe_path(filename_or_path, bucket=bucket)
-        if not path.exists():
-            # Fallback lookup across uploads and generated
-            for folder in (self.settings.uploads_dir, self.settings.generated_dir):
-                alt = folder / Path(filename_or_path).name
-                if alt.exists():
-                    path = alt
-                    break
-        if not path.exists():
-            raise FileNotFoundError(f"File not found: {filename_or_path}")
-
         size = path.stat().st_size
         self.validate_size(size)
-        ext = self.validate_extension(path.name)
         meta: dict[str, Any] = {"filename": path.name}
 
         if ext == ".pdf":
@@ -186,6 +206,27 @@ class FileManager:
             wrapped_text=wrapped,
             metadata=meta,
         )
+
+    def read_document(
+        self,
+        filename_or_path: str,
+        bucket: str = "uploads",
+        max_chars: int = 20000,
+    ) -> FileReadResult:
+        """Read and extract text/tabular summary from PDF, DOCX, TXT, MD, CSV, or XLSX."""
+        path = self.resolve_safe_path(filename_or_path, bucket=bucket)
+        if not path.exists():
+            # Fallback lookup across uploads and generated
+            for folder in (self.settings.uploads_dir, self.settings.generated_dir):
+                alt = folder / Path(filename_or_path).name
+                if alt.exists():
+                    path = alt
+                    break
+        if not path.exists():
+            raise FileNotFoundError(f"File not found: {filename_or_path}")
+
+        ext = self.validate_extension(path.name)
+        return self._extract_file_result(path, ext, max_chars)
 
     def save_generated_document(
         self,
@@ -258,3 +299,219 @@ class FileManager:
                             }
                         )
         return out
+
+    @staticmethod
+    def _validate_tenant_segment(value: str, label: str) -> str:
+        """Validate a tenant/workspace/user/task identifier segment safely."""
+        if not isinstance(value, str) or not _TENANT_SEGMENT_RE.fullmatch(value):
+            raise ValueError(
+                f"Invalid {label}: must match ^[a-zA-Z0-9_-]{{1,80}}$."
+            )
+        return value
+
+    def resolve_tenant_path(
+        self,
+        user_id: str,
+        workspace_id: str,
+        filename: str,
+        bucket: str = "generated",
+        task_id: str | None = None,
+    ) -> Path:
+        """Resolve a path strictly confined within the tenant's workspace root without symlink escapes."""
+        clean_ws = self._validate_tenant_segment(workspace_id, "workspace_id")
+        clean_uid = self._validate_tenant_segment(user_id, "user_id")
+        if task_id is not None:
+            clean_tid = self._validate_tenant_segment(task_id, "task_id")
+            sub_parts = ("users", clean_uid, "tasks", clean_tid)
+        else:
+            if bucket not in ("generated", "uploads"):
+                raise ValueError(f"Invalid tenant bucket '{bucket}'.")
+            sub_parts = ("users", clean_uid, bucket)
+
+        if not isinstance(filename, str) or not filename.strip():
+            raise ValueError("Filename is required.")
+        if (
+            "\x00" in filename
+            or ".." in filename
+            or "/" in filename
+            or "\\" in filename
+            or filename.startswith("~")
+        ):
+            raise PermissionError(f"Path traversal blocked in tenant filename '{filename}'.")
+
+        base_workspaces = self.settings.workspaces_dir.resolve()
+        cur = self.settings.workspaces_dir / clean_ws
+        if cur.is_symlink():
+            raise PermissionError("Symlink escape blocked in tenant workspace directory.")
+        for part in sub_parts:
+            cur = cur / part
+            if cur.is_symlink():
+                raise PermissionError("Symlink escape blocked in tenant path.")
+
+        tenant_root = cur.resolve()
+        if not tenant_root.is_relative_to(base_workspaces):
+            raise PermissionError("Tenant root escapes workspaces directory.")
+
+        candidate_unres = cur / filename
+        if candidate_unres.is_symlink():
+            raise PermissionError(f"Symlink file blocked: '{filename}'.")
+
+        resolved = candidate_unres.resolve()
+        if resolved == tenant_root or not resolved.is_relative_to(tenant_root):
+            raise PermissionError(
+                f"Path traversal blocked: '{filename}' escapes tenant root."
+            )
+        return resolved
+
+    def save_tenant_artifact(
+        self,
+        user_id: str,
+        workspace_id: str,
+        task_id: str,
+        filename: str,
+        content: str,
+        kind: str = "document",
+    ) -> dict[str, Any]:
+        """Write a tenant-scoped text/markdown/json/csv artifact and return only a logical metadata reference."""
+        clean_ws = self._validate_tenant_segment(workspace_id, "workspace_id")
+        clean_uid = self._validate_tenant_segment(user_id, "user_id")
+        clean_tid = self._validate_tenant_segment(task_id, "task_id")
+
+        # Validate raw filename for traversal/symlink before sanitizing
+        self.resolve_tenant_path(
+            user_id=clean_uid,
+            workspace_id=clean_ws,
+            filename=filename,
+            task_id=clean_tid,
+        )
+        clean_name = self.sanitize_filename(filename)
+        if not Path(clean_name).suffix:
+            clean_name = f"{clean_name}.md"
+        ext = Path(clean_name).suffix.lower()
+        if ext not in TENANT_WRITABLE_EXTENSIONS:
+            raise ValueError(
+                f"Unsupported artifact file type '{ext}'. Allowed: {', '.join(sorted(TENANT_WRITABLE_EXTENSIONS))}"
+            )
+
+        dest = self.resolve_tenant_path(
+            user_id=clean_uid,
+            workspace_id=clean_ws,
+            filename=clean_name,
+            task_id=clean_tid,
+        )
+        text_data = content if isinstance(content, str) else str(content)
+        raw_bytes = text_data.encode("utf-8")
+        self.validate_size(len(raw_bytes))
+
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if dest.exists() and dest.is_symlink():
+            raise PermissionError(f"Symlink file blocked: '{clean_name}'.")
+        dest.write_bytes(raw_bytes)
+
+        checksum = hashlib.sha256(raw_bytes).hexdigest()
+        return {
+            "title": clean_name,
+            "kind": kind or "document",
+            "storageRef": f"workspace://{clean_ws}/users/{clean_uid}/tasks/{clean_tid}/{clean_name}",
+            "mimeType": _MIME_TYPES.get(ext, "text/plain"),
+            "sizeBytes": len(raw_bytes),
+            "checksum": checksum,
+            "metadata": {},
+        }
+
+    def read_tenant_document(
+        self,
+        user_id: str,
+        workspace_id: str,
+        filename: str,
+        bucket: str = "generated",
+        task_id: str | None = None,
+        max_chars: int = 20000,
+    ) -> FileReadResult:
+        """Read and extract a document strictly from the caller's tenant workspace."""
+        path = self.resolve_tenant_path(
+            user_id=user_id,
+            workspace_id=workspace_id,
+            filename=filename,
+            bucket=bucket,
+            task_id=task_id,
+        )
+        if not path.exists() or not path.is_file():
+            raise FileNotFoundError(f"File not found: {filename}")
+
+        ext = Path(path.name).suffix.lower()
+        if ext not in (ALLOWED_EXTENSIONS | TENANT_WRITABLE_EXTENSIONS):
+            raise ValueError(f"Unsupported file type '{ext}'.")
+        return self._extract_file_result(path, ext, max_chars)
+
+    def list_tenant_files(
+        self,
+        user_id: str,
+        workspace_id: str,
+        task_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """List files inside a tenant's workspace using only logical storageRefs (no host paths)."""
+        clean_ws = self._validate_tenant_segment(workspace_id, "workspace_id")
+        clean_uid = self._validate_tenant_segment(user_id, "user_id")
+
+        base_workspaces = self.settings.workspaces_dir.resolve()
+        ws_dir = self.settings.workspaces_dir / clean_ws
+        user_dir = ws_dir / "users" / clean_uid
+        if ws_dir.is_symlink() or (ws_dir / "users").is_symlink() or user_dir.is_symlink():
+            raise PermissionError("Symlink escape blocked in tenant directory.")
+        if not user_dir.exists():
+            return []
+
+        user_root = user_dir.resolve()
+        if not user_root.is_relative_to(base_workspaces):
+            raise PermissionError("Tenant root escapes workspaces directory.")
+
+        entries: list[dict[str, Any]] = []
+
+        def _collect_dir(folder: Path, ref_prefix: str) -> None:
+            if not folder.exists() or folder.is_symlink():
+                return
+            resolved_dir = folder.resolve()
+            if not resolved_dir.is_relative_to(user_root):
+                return
+            for p in sorted(folder.iterdir()):
+                if p.is_symlink() or not p.is_file():
+                    continue
+                if not p.resolve().is_relative_to(user_root):
+                    continue
+                entries.append(
+                    {
+                        "name": p.name,
+                        "sizeBytes": p.stat().st_size,
+                        "storageRef": f"{ref_prefix}/{p.name}",
+                        "mimeType": _MIME_TYPES.get(p.suffix.lower(), "application/octet-stream"),
+                    }
+                )
+
+        if task_id is not None:
+            clean_tid = self._validate_tenant_segment(task_id, "task_id")
+            tasks_dir = user_dir / "tasks"
+            if not tasks_dir.is_symlink():
+                _collect_dir(
+                    tasks_dir / clean_tid,
+                    f"workspace://{clean_ws}/users/{clean_uid}/tasks/{clean_tid}",
+                )
+            return entries
+
+        for bucket in ("uploads", "generated"):
+            _collect_dir(
+                user_dir / bucket,
+                f"workspace://{clean_ws}/users/{clean_uid}/{bucket}",
+            )
+        tasks_dir = user_dir / "tasks"
+        if tasks_dir.exists() and not tasks_dir.is_symlink():
+            for tdir in sorted(tasks_dir.iterdir()):
+                if tdir.is_symlink() or not tdir.is_dir():
+                    continue
+                if not _TENANT_SEGMENT_RE.fullmatch(tdir.name):
+                    continue
+                _collect_dir(
+                    tdir,
+                    f"workspace://{clean_ws}/users/{clean_uid}/tasks/{tdir.name}",
+                )
+        return entries

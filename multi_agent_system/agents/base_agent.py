@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Literal
 
@@ -12,6 +13,10 @@ from multi_agent_system.core.model_gateway import BudgetExceededError, ModelGate
 from multi_agent_system.core.permissions import (
     PermissionManager,
     is_tool_allowed_for_channel,
+)
+from multi_agent_system.core.secure_execution import (
+    redact_sensitive_text,
+    validate_tool_arguments,
 )
 from multi_agent_system.core.task_manager import TaskManager
 from multi_agent_system.core.user_twin_context import (
@@ -68,7 +73,14 @@ class ExecutionContext:
     artifacts: list[str] = field(default_factory=list)
     sources: list[str] = field(default_factory=list)
     progress_callback: Callable[[str], Awaitable[None]] | None = None
-    channel: Literal["telegram", "web"] = "telegram"
+    channel: Literal["telegram", "web", "specialist_web"] = "telegram"
+    allowed_tools: frozenset[str] | None = None
+    max_steps_override: int | None = None
+    approved_actions: frozenset[str] = field(default_factory=frozenset)
+    tool_audit_log: list[dict[str, Any]] = field(default_factory=list)
+    pending_approval_request: dict[str, Any] | None = None
+    delegation_registry: set[str] = field(default_factory=set)
+    delegation_records: list[dict[str, Any]] = field(default_factory=list)
 
 
 class BaseAgent:
@@ -100,10 +112,16 @@ class BaseAgent:
         self.cortex = cortex_memory
         self.twin_context_client = twin_context_client
 
-    def get_tool_definitions(self, channel: str = "telegram") -> list[ToolDefinition]:
-        """Return only the tools explicitly permitted for this agent and channel."""
+    def get_tool_definitions(
+        self,
+        channel: str = "telegram",
+        allowed_tools: frozenset[str] | None = None,
+    ) -> list[ToolDefinition]:
+        """Return only the tools explicitly permitted for this agent, channel, and override allowlist."""
         defs: list[ToolDefinition] = []
         for tool_name in sorted(self.permitted_tool_names):
+            if allowed_tools is not None and tool_name not in allowed_tools:
+                continue
             if not is_tool_allowed_for_channel(tool_name, channel):
                 continue
             binding = self.tool_registry.get(tool_name)
@@ -241,14 +259,18 @@ class BaseAgent:
                 )
 
         cfg = self.gateway.get_agent_config(self.name)
-        max_steps = max(1, cfg.max_steps)
+        raw_steps = ctx.max_steps_override if ctx.max_steps_override is not None else cfg.max_steps
+        max_steps = max(1, int(raw_steps))
         system_prompt = self.build_system_prompt(
             query_hint=instruction,
             project_slug=ctx.project_slug,
             user_twin_context=ctx.user_twin_context,
         )
         messages = self._prepare_history(ctx.session_id, instruction)
-        tools = self.get_tool_definitions(channel=ctx.channel)
+        tools = self.get_tool_definitions(
+            channel=ctx.channel,
+            allowed_tools=ctx.allowed_tools,
+        )
 
         if record_conversation:
             self.memory.append_conversation(
@@ -262,6 +284,7 @@ class BaseAgent:
         cumulative_usage = TokenUsage()
         fallback_notices: list[str] = []
         final_text = ""
+        secret_vals = list(getattr(getattr(self.gateway, "secrets", None), "_protected_values", ()) or ())
 
         try:
             for step_num in range(1, max_steps + 1):
@@ -330,6 +353,7 @@ class BaseAgent:
                     )
                 )
 
+                approval_paused = False
                 for tc in response.tool_calls:
                     if self.tasks.is_cancelled(ctx.task_id):
                         raise asyncio.CancelledError(f"Task {ctx.task_id} cancelled.")
@@ -345,6 +369,9 @@ class BaseAgent:
                             f"{self.name.upper()} running {tc.name}"
                         )
 
+                    t_start = time.monotonic()
+                    allowed = False
+                    status = "blocked"
                     if not is_tool_allowed_for_channel(tc.name, ctx.channel):
                         tool_output = (
                             f"ERROR: Tool '{tc.name}' is not permitted on channel '{ctx.channel}'."
@@ -353,17 +380,51 @@ class BaseAgent:
                         tool_output = (
                             f"ERROR: Tool '{tc.name}' is not permitted for agent '{self.name}'."
                         )
+                    elif ctx.allowed_tools is not None and tc.name not in ctx.allowed_tools:
+                        tool_output = (
+                            f"ERROR: Tool '{tc.name}' is not permitted in execution context for '{self.name}'."
+                        )
                     elif tc.name not in self.tool_registry:
                         tool_output = f"ERROR: Unknown tool '{tc.name}'."
                     else:
-                        try:
-                            tool_output = await self.tool_registry[tc.name].handler(
-                                tc.arguments, ctx
+                        args_ok, args_reason = validate_tool_arguments(tc.name, tc.arguments, ctx)
+                        if not args_ok:
+                            tool_output = (
+                                f"ERROR: Invalid arguments for '{tc.name}': {args_reason}"
                             )
-                        except asyncio.CancelledError:
-                            raise
-                        except Exception as exc:
-                            tool_output = f"ERROR executing '{tc.name}': {exc}"
+                        else:
+                            allowed = True
+                            try:
+                                tool_output = await self.tool_registry[tc.name].handler(
+                                    tc.arguments, ctx
+                                )
+                                status = "ok"
+                            except asyncio.CancelledError:
+                                raise
+                            except Exception as exc:
+                                status = "error"
+                                tool_output = f"ERROR executing '{tc.name}': {exc}"
+
+                    duration_ms = round((time.monotonic() - t_start) * 1000.0, 2)
+                    tool_output = redact_sensitive_text(tool_output, extra_secrets=secret_vals)
+                    if getattr(self.gateway, "secrets", None) is not None:
+                        tool_output = self.gateway.secrets.redact(tool_output)
+
+                    ctx.tool_audit_log.append(
+                        {
+                            "agent": self.name,
+                            "agentRole": self.name,
+                            "toolName": tc.name,
+                            "allowed": allowed,
+                            "status": status,
+                            "durationMs": duration_ms,
+                            "summary": tool_output[:240],
+                            "details": {
+                                "allowed": allowed,
+                                "summary": tool_output[:240],
+                            },
+                        }
+                    )
 
                     if len(tool_output) > 4500:
                         tool_output = tool_output[:4500] + "\n... [truncated for token efficiency]"
@@ -376,6 +437,21 @@ class BaseAgent:
                             content=tool_output,
                         )
                     )
+
+                    if ctx.pending_approval_request is not None:
+                        approval_paused = True
+                        break
+
+                if approval_paused:
+                    action_label = str(
+                        (ctx.pending_approval_request or {}).get("actionType")
+                        or "sensitive_operation"
+                    )
+                    final_text = (
+                        final_text
+                        or f"Execution paused awaiting explicit human approval for '{action_label}'."
+                    )
+                    break
             else:
                 # Reached max_steps without a final plain-text turn; synthesize summary
                 messages.append(
@@ -418,6 +494,8 @@ class BaseAgent:
                 fallback_notices=fallback_notices,
             )
         except asyncio.CancelledError:
+            if not self.tasks.is_cancelled(ctx.task_id):
+                raise
             return AgentExecutionResult(
                 agent_name=self.name,
                 task_id=ctx.task_id,

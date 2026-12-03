@@ -7,12 +7,13 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
-from urllib.parse import quote_plus, unquote, urlparse
+from urllib.parse import quote_plus, unquote, urljoin, urlparse
 
 import httpx
 from bs4 import BeautifulSoup
 
 from multi_agent_system.core.permissions import PermissionManager
+from multi_agent_system.core.secure_execution import validate_public_http_url
 
 logger = logging.getLogger(__name__)
 
@@ -57,11 +58,13 @@ class WebResearchAdapter:
         exa_api_key: str | None = None,
         timeout: float = 20.0,
         max_chars_per_page: int = 12000,
+        transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self.search_api_key = search_api_key
         self.exa_api_key = exa_api_key
         self.timeout = timeout
         self.max_chars_per_page = max_chars_per_page
+        self._transport = transport
 
     async def search(self, query: str, max_results: int = 6) -> dict[str, Any]:
         """Run web search and return structured results with source URLs."""
@@ -252,8 +255,9 @@ class WebResearchAdapter:
 
     async def fetch_page(self, url: str) -> FetchedPage:
         """Fetch a webpage, extract readable text, or report access limitations explicitly."""
-        parsed = urlparse(url.strip())
-        if parsed.scheme not in ("http", "https"):
+        current_url = (url or "").strip()
+        ok, reason = validate_public_http_url(current_url)
+        if not ok:
             return FetchedPage(
                 url=url,
                 status_code=None,
@@ -261,16 +265,52 @@ class WebResearchAdapter:
                 text_content="",
                 wrapped_content="",
                 accessible=False,
-                error="Only http/https URLs are permitted.",
+                error=f"Blocked unsafe URL: {reason}",
             )
 
+        client_kwargs: dict[str, Any] = {
+            "timeout": self.timeout,
+            "follow_redirects": False,
+            "headers": {"User-Agent": USER_AGENT},
+        }
+        if self._transport is not None:
+            client_kwargs["transport"] = self._transport
+
         try:
-            async with httpx.AsyncClient(
-                timeout=self.timeout,
-                follow_redirects=True,
-                headers={"User-Agent": USER_AGENT},
-            ) as client:
-                resp = await client.get(url)
+            max_redirects = 3
+            async with httpx.AsyncClient(**client_kwargs) as client:
+                resp = await client.get(current_url)
+                redirects_followed = 0
+                while resp.status_code in (301, 302, 303, 307, 308):
+                    location = resp.headers.get("location", "").strip()
+                    if not location:
+                        break
+                    if redirects_followed >= max_redirects:
+                        return FetchedPage(
+                            url=current_url,
+                            status_code=resp.status_code,
+                            title="",
+                            text_content="",
+                            wrapped_content="",
+                            accessible=False,
+                            error="Too many redirects (maximum 3).",
+                        )
+                    next_url = urljoin(str(resp.url), location)
+                    ok_next, reason_next = validate_public_http_url(next_url)
+                    if not ok_next:
+                        return FetchedPage(
+                            url=next_url,
+                            status_code=resp.status_code,
+                            title="",
+                            text_content="",
+                            wrapped_content="",
+                            accessible=False,
+                            error=f"Blocked unsafe URL: {reason_next}",
+                        )
+                    current_url = next_url
+                    resp = await client.get(current_url)
+                    redirects_followed += 1
+
                 if resp.status_code >= 400:
                     return FetchedPage(
                         url=str(resp.url),

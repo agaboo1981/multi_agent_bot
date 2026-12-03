@@ -7,6 +7,10 @@ import {
   createMemoryWorker,
   defaultMemoryExtractor,
 } from "./modules/memory/memory.queue.js";
+import {
+  createSpecialistTaskQueue,
+  createSpecialistTaskWorker,
+} from "./modules/tasks/task.queue.js";
 import { createAiEngineClient } from "./modules/twin/ai-engine.client.js";
 import {
   createTwinReplyQueue,
@@ -19,11 +23,13 @@ async function start(): Promise<void> {
 
   const memoryQueue = createMemoryQueue(env.REDIS_URL);
   const twinReplyQueue = createTwinReplyQueue(env.REDIS_URL);
+  const specialistTaskQueue = createSpecialistTaskQueue(env.REDIS_URL);
 
   const app = await buildApp({
     prisma,
     memoryQueue,
     twinReplyQueue,
+    specialistTaskQueue,
     corsOrigins: env.CORS_ORIGINS,
     internalServiceSecret: env.INTERNAL_SERVICE_SECRET,
     clerkWebhookSigningSecret: env.CLERK_WEBHOOK_SIGNING_SECRET,
@@ -41,8 +47,14 @@ async function start(): Promise<void> {
     memoryQueue,
     env.REDIS_URL
   );
+  const specialistTaskWorker = createSpecialistTaskWorker(
+    prisma,
+    aiClient,
+    env.REDIS_URL
+  );
 
   const shutdown = async () => {
+    await specialistTaskWorker.close();
     await twinReplyWorker.close();
     await memoryWorker.close();
     await app.close();

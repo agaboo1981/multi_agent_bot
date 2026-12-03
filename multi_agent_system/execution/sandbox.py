@@ -4,9 +4,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from typing import TYPE_CHECKING
 
 from multi_agent_system.config.secrets import SecretManager
 from multi_agent_system.memory.database import DatabaseManager
+
+if TYPE_CHECKING:
+    from multi_agent_system.core.security_audit import SecurityAuditLogger
 
 HOST_EXECUTION_DISABLED_REASON = "host_execution_disabled"
 HOST_EXECUTION_DISABLED_MESSAGE = (
@@ -31,13 +35,20 @@ class ExecutionResult:
 class DisabledExecutionRunner:
     """Fail-closed execution stub rejecting host-level Python and shell execution."""
 
-    def __init__(self, db: DatabaseManager, secrets: SecretManager) -> None:
+    def __init__(
+        self,
+        db: DatabaseManager,
+        secrets: SecretManager,
+        audit: SecurityAuditLogger | None = None,
+    ) -> None:
         self.db = db
         self.secrets = secrets
+        self.audit = audit
 
     def _audit_blocked(
         self, task_id: str | None, agent_name: str, runner: str, payload: str
     ) -> None:
+        redacted_snippet = self.secrets.redact((payload or "")[:500])
         self.db.execute(
             """
             INSERT INTO command_audit_log (
@@ -48,12 +59,24 @@ class DisabledExecutionRunner:
                 task_id,
                 agent_name.lower(),
                 runner,
-                self.secrets.redact((payload or "")[:500]),
+                redacted_snippet,
                 -1,
                 f"BLOCKED: {HOST_EXECUTION_DISABLED_REASON}",
                 datetime.now(timezone.utc).isoformat(),
             ),
         )
+        if self.audit is not None:
+            self.audit.log_event(
+                event_type="host_execution_blocked",
+                actor=agent_name.lower(),
+                severity="warning",
+                task_id=task_id,
+                details={
+                    "runner": runner,
+                    "reason": HOST_EXECUTION_DISABLED_REASON,
+                    "snippet": redacted_snippet[:200],
+                },
+            )
 
     def _disabled_result(self, runner: str) -> ExecutionResult:
         return ExecutionResult(

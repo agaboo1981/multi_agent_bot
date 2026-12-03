@@ -26,6 +26,11 @@ import { registerMemoryRoutes } from "./modules/memory/memory.routes.js";
 import { registerOnboardingRoutes } from "./modules/onboarding/onboarding.routes.js";
 import { registerProfileRoutes } from "./modules/profile/profile.routes.js";
 import {
+  createSpecialistTaskQueue,
+  type SpecialistTaskJobData,
+} from "./modules/tasks/task.queue.js";
+import { registerTaskRoutes } from "./modules/tasks/tasks.routes.js";
+import {
   createTwinReplyQueue,
   type TwinReplyJobData,
 } from "./modules/twin/twin.queue.js";
@@ -42,6 +47,7 @@ export interface BuildAppOptions {
   internalServiceSecret?: string;
   memoryQueue?: Queue<ConversationMemoryJobData>;
   twinReplyQueue?: Queue<TwinReplyJobData>;
+  specialistTaskQueue?: Queue<SpecialistTaskJobData>;
   corsOrigins?: string[];
   clerkWebhookSigningSecret?: string;
   clerkWebhookVerifier?: WebhookVerifier;
@@ -125,10 +131,21 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     });
   }
 
+  const specialistTaskQueue =
+    options.specialistTaskQueue ??
+    (process.env.REDIS_URL
+      ? createSpecialistTaskQueue(process.env.REDIS_URL)
+      : undefined);
+  if (specialistTaskQueue) {
+    app.addHook("onClose", async () => {
+      await specialistTaskQueue.close();
+    });
+  }
+
   app.get("/healthz", async () => {
     await prisma.$queryRaw`SELECT 1`;
     let redis: "ok" | "down" = "down";
-    const probeQueue = (twinReplyQueue ?? memoryQueue) as
+    const probeQueue = (twinReplyQueue ?? specialistTaskQueue ?? memoryQueue) as
       | { client?: Promise<unknown>; backend?: { client?: Promise<unknown> } }
       | undefined;
     const clientPromise = probeQueue?.backend?.client ?? probeQueue?.client;
@@ -169,6 +186,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   registerMemoryRoutes(app, prisma, authenticate, memoryQueue);
   registerLearningRoutes(app, prisma, authenticate);
   registerConversationRoutes(app, prisma, authenticate, twinReplyQueue);
+  registerTaskRoutes(app, prisma, authenticate, specialistTaskQueue);
   registerInternalRoutes(app, prisma, authenticateInternal);
 
   return app;

@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Awaitable, Callable
 
+from multi_agent_system.core.secure_execution import SPECIALIST_TOOL_ALLOWLIST
 from multi_agent_system.memory.database import DatabaseManager
 
 
@@ -43,9 +44,11 @@ WEB_TWIN_TOOL_ALLOWLIST: frozenset[str] = frozenset(
 
 
 def is_tool_allowed_for_channel(tool_name: str, channel: str = "telegram") -> bool:
-    """Enforce strict tool allowlist on web-channel User Twin requests."""
+    """Enforce strict tool allowlists on web-channel and specialist_web requests."""
     if channel == "web":
         return tool_name in WEB_TWIN_TOOL_ALLOWLIST
+    if channel == "specialist_web":
+        return tool_name in SPECIALIST_TOOL_ALLOWLIST
     return True
 
 # Commands and shell patterns that must NEVER execute

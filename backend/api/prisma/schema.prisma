@@ -61,6 +61,33 @@ enum MessageStatus {
   failed
 }
 
+enum SpecialistTaskStatus {
+  queued
+  assigned
+  running
+  waiting_for_approval
+  completed
+  failed
+  cancelled
+}
+
+enum ApprovalStatus {
+  pending
+  approved
+  rejected
+  expired
+  cancelled
+}
+
+enum ApprovalActionType {
+  external_publication
+  send_external_message
+  destructive_file_operation
+  financial_transaction
+  resource_modification
+  sensitive_operation
+}
+
 model User {
   id          String   @id @default(uuid()) @db.Uuid
   clerkUserId String   @unique @map("clerk_user_id")
@@ -70,16 +97,21 @@ model User {
   createdAt   DateTime @default(now()) @map("created_at")
   updatedAt   DateTime @updatedAt @map("updated_at")
 
-  ownedWorkspaces   Workspace[]           @relation("WorkspaceOwner")
-  memberships       WorkspaceMembership[]
-  profile           UserProfile?
-  onboardingAnswers OnboardingAnswer[]
-  profileFacts      ProfileFact[]
-  memoryItems       MemoryItem[]
-  memoryEvents      MemoryEvent[]
-  memorySettings    UserMemorySettings?
-  conversations     Conversation[]
-  messages          Message[]
+  ownedWorkspaces      Workspace[]           @relation("WorkspaceOwner")
+  memberships          WorkspaceMembership[]
+  profile              UserProfile?
+  onboardingAnswers    OnboardingAnswer[]
+  profileFacts         ProfileFact[]
+  memoryItems          MemoryItem[]
+  memoryEvents         MemoryEvent[]
+  memorySettings       UserMemorySettings?
+  conversations        Conversation[]
+  messages             Message[]
+  specialistTasks      SpecialistTask[]
+  taskApprovals        TaskApproval[]        @relation("TaskApprovalOwner")
+  decidedTaskApprovals TaskApproval[]        @relation("TaskApprovalDecider")
+  taskEvents           TaskEvent[]
+  taskOutputArtifacts  TaskOutputArtifact[]
 
   @@map("users")
 }
@@ -92,16 +124,20 @@ model Workspace {
   createdAt   DateTime @default(now()) @map("created_at")
   updatedAt   DateTime @updatedAt @map("updated_at")
 
-  owner             User                  @relation("WorkspaceOwner", fields: [ownerUserId], references: [id], onDelete: Cascade)
-  memberships       WorkspaceMembership[]
-  userProfiles      UserProfile[]
-  onboardingAnswers OnboardingAnswer[]
-  profileFacts      ProfileFact[]
-  memoryItems       MemoryItem[]
-  memoryEvents      MemoryEvent[]
-  memorySettings    UserMemorySettings[]
-  conversations     Conversation[]
-  messages          Message[]
+  owner               User                  @relation("WorkspaceOwner", fields: [ownerUserId], references: [id], onDelete: Cascade)
+  memberships         WorkspaceMembership[]
+  userProfiles        UserProfile[]
+  onboardingAnswers   OnboardingAnswer[]
+  profileFacts        ProfileFact[]
+  memoryItems         MemoryItem[]
+  memoryEvents        MemoryEvent[]
+  memorySettings      UserMemorySettings[]
+  conversations       Conversation[]
+  messages            Message[]
+  specialistTasks     SpecialistTask[]
+  taskApprovals       TaskApproval[]
+  taskEvents          TaskEvent[]
+  taskOutputArtifacts TaskOutputArtifact[]
 
   @@index([ownerUserId])
   @@map("workspaces")
@@ -289,9 +325,10 @@ model Conversation {
   updatedAt     DateTime  @updatedAt @map("updated_at")
   archivedAt    DateTime? @map("archived_at")
 
-  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  messages  Message[]
+  user            User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace       Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  messages        Message[]
+  specialistTasks SpecialistTask[]
 
   @@index([userId, workspaceId, lastMessageAt])
   @@map("conversations")
@@ -318,5 +355,129 @@ model Message {
   @@unique([conversationId, clientMessageId])
   @@index([conversationId, createdAt])
   @@map("messages")
+}
+
+model SpecialistTask {
+  id                     String               @id @default(uuid()) @db.Uuid
+  userId                 String               @map("user_id") @db.Uuid
+  workspaceId            String               @map("workspace_id") @db.Uuid
+  conversationId         String?              @map("conversation_id") @db.Uuid
+  parentTaskId           String?              @map("parent_task_id") @db.Uuid
+  projectSlug            String?              @map("project_slug") @db.VarChar(120)
+  teamKey                String               @map("team_key") @db.VarChar(64)
+  assignedAgentRole      String               @map("assigned_agent_role") @db.VarChar(100)
+  objective              String               @db.Text
+  acceptanceCriteriaJson Json                 @default("[]") @map("acceptance_criteria_json")
+  contextRefsJson        Json                 @default("{}") @map("context_refs_json")
+  status                 SpecialistTaskStatus @default(queued)
+  attempts               Int                  @default(0)
+  maxAttempts            Int                  @default(3) @map("max_attempts")
+  delegationDepth        Int                  @default(0) @map("delegation_depth")
+  maxDelegationDepth     Int                  @default(2) @map("max_delegation_depth")
+  timeoutMs              Int                  @default(90000) @map("timeout_ms")
+  idempotencyKey         String?              @map("idempotency_key") @db.VarChar(120)
+  requiresApproval       Boolean              @default(false) @map("requires_approval")
+  resultJson             Json?                @map("result_json")
+  consolidatedResponse   String?              @map("consolidated_response") @db.Text
+  errorCode              String?              @map("error_code") @db.VarChar(80)
+  errorMessage           String?              @map("error_message") @db.Text
+  startedAt              DateTime?            @map("started_at")
+  completedAt            DateTime?            @map("completed_at")
+  cancelledAt            DateTime?            @map("cancelled_at")
+  durationMs             Int?                 @map("duration_ms")
+  createdAt              DateTime             @default(now()) @map("created_at")
+  updatedAt              DateTime             @updatedAt @map("updated_at")
+
+  user         User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace    Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  conversation Conversation?        @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+  parentTask   SpecialistTask?      @relation("TaskHierarchy", fields: [parentTaskId], references: [id], onDelete: SetNull)
+  subtasks     SpecialistTask[]     @relation("TaskHierarchy")
+  approvals    TaskApproval[]
+  events       TaskEvent[]
+  artifacts    TaskOutputArtifact[]
+
+  @@unique([userId, idempotencyKey])
+  @@index([userId, workspaceId, status, createdAt])
+  @@index([parentTaskId])
+  @@index([conversationId])
+  @@map("specialist_tasks")
+}
+
+model TaskApproval {
+  id                String             @id @default(uuid()) @db.Uuid
+  taskId            String             @map("task_id") @db.Uuid
+  userId            String             @map("user_id") @db.Uuid
+  workspaceId       String             @map("workspace_id") @db.Uuid
+  actionType        ApprovalActionType @map("action_type")
+  requestedByAgent  String             @map("requested_by_agent") @db.VarChar(100)
+  title             String             @db.VarChar(200)
+  description       String             @db.Text
+  actionPayloadJson Json               @default("{}") @map("action_payload_json")
+  status            ApprovalStatus     @default(pending)
+  decisionNote      String?            @map("decision_note") @db.Text
+  decidedByUserId   String?            @map("decided_by_user_id") @db.Uuid
+  expiresAt         DateTime           @map("expires_at")
+  decidedAt         DateTime?          @map("decided_at")
+  createdAt         DateTime           @default(now()) @map("created_at")
+  updatedAt         DateTime           @updatedAt @map("updated_at")
+
+  task          SpecialistTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  user          User           @relation("TaskApprovalOwner", fields: [userId], references: [id], onDelete: Cascade)
+  decidedByUser User?          @relation("TaskApprovalDecider", fields: [decidedByUserId], references: [id], onDelete: SetNull)
+  workspace     Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([userId, workspaceId, status])
+  @@index([taskId, status])
+  @@index([expiresAt])
+  @@map("task_approvals")
+}
+
+model TaskEvent {
+  id          String                @id @default(uuid()) @db.Uuid
+  taskId      String                @map("task_id") @db.Uuid
+  userId      String                @map("user_id") @db.Uuid
+  workspaceId String                @map("workspace_id") @db.Uuid
+  eventType   String                @map("event_type") @db.VarChar(64)
+  actor       String                @db.VarChar(100)
+  fromStatus  SpecialistTaskStatus? @map("from_status")
+  toStatus    SpecialistTaskStatus? @map("to_status")
+  attempt     Int?
+  durationMs  Int?                  @map("duration_ms")
+  detailsJson Json                  @default("{}") @map("details_json")
+  createdAt   DateTime              @default(now()) @map("created_at")
+
+  task      SpecialistTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  user      User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([taskId, createdAt])
+  @@index([userId, workspaceId, eventType])
+  @@map("task_events")
+}
+
+model TaskOutputArtifact {
+  id           String   @id @default(uuid()) @db.Uuid
+  taskId       String   @map("task_id") @db.Uuid
+  userId       String   @map("user_id") @db.Uuid
+  workspaceId  String   @map("workspace_id") @db.Uuid
+  projectSlug  String?  @map("project_slug") @db.VarChar(120)
+  kind         String   @db.VarChar(64)
+  title        String   @db.VarChar(200)
+  storageRef   String   @map("storage_ref") @db.VarChar(500)
+  mimeType     String   @default("text/markdown") @map("mime_type") @db.VarChar(120)
+  sizeBytes    Int?     @map("size_bytes")
+  checksum     String?  @db.VarChar(128)
+  metadataJson Json     @default("{}") @map("metadata_json")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  task      SpecialistTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  user      User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([taskId, storageRef])
+  @@index([taskId])
+  @@index([userId, workspaceId, projectSlug])
+  @@map("task_output_artifacts")
 }
 

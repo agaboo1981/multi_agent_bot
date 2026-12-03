@@ -35,6 +35,7 @@ from multi_agent_system.core.scheduler import BackgroundScheduler
 from multi_agent_system.core.content_studio import ContentStudio
 from multi_agent_system.core.security_audit import SecurityAuditLogger
 from multi_agent_system.core.self_improvement import SelfImprovementEngine
+from multi_agent_system.core.specialist_teams import SpecialistTaskExecutor
 from multi_agent_system.core.task_manager import TaskManager, TaskRecord, TaskStatus
 from multi_agent_system.core.user_twin_context import UserTwinContext, UserTwinContextClient
 from multi_agent_system.execution.sandbox import DisabledExecutionRunner
@@ -91,7 +92,9 @@ class Orchestrator:
         self.box = BoxMCPIntegration(
             settings=settings, secrets=secrets, mcp_manager=self.mcp_manager
         )
-        self.execution_runner = DisabledExecutionRunner(db=db, secrets=secrets)
+        self.execution_runner = DisabledExecutionRunner(
+            db=db, secrets=secrets, audit=self.audit
+        )
         self.python_runner = self.execution_runner
         self.shell_runner = self.execution_runner
 
@@ -161,6 +164,7 @@ class Orchestrator:
             collaboration=self.collaboration,
             invoke_agent_fn=self._invoke_any_agent,
         )
+        self.specialist_executor = SpecialistTaskExecutor(self)
 
     def get_agent(self, agent_id: str) -> BaseAgent | None:
         """Return ManagerAgent or dynamically construct an active DynamicAgent from SQLite."""
@@ -553,6 +557,90 @@ class Orchestrator:
             dest = self.files.save_generated_document(filename, content, fmt=fmt)
             ctx.artifacts.append(str(dest))
             return f"Saved generated file to: {dest.name} ({dest})"
+
+        async def _workspace_file_list_handler(args: dict[str, Any], ctx: ExecutionContext) -> str:
+            if not ctx.twin_user_id or not ctx.workspace_id:
+                raise PermissionError(
+                    "Tenant context (twin_user_id and workspace_id) is required."
+                )
+            task_filter = args.get("task_id")
+            clean_tid = (
+                str(task_filter).strip()
+                if isinstance(task_filter, str) and task_filter.strip()
+                else None
+            )
+            files = self.files.list_tenant_files(
+                user_id=ctx.twin_user_id,
+                workspace_id=ctx.workspace_id,
+                task_id=clean_tid,
+            )
+            return json.dumps({"files": files}, indent=2)
+
+        async def _workspace_file_read_handler(args: dict[str, Any], ctx: ExecutionContext) -> str:
+            if not ctx.twin_user_id or not ctx.workspace_id:
+                raise PermissionError(
+                    "Tenant context (twin_user_id and workspace_id) is required."
+                )
+            filename = str(args.get("filename", "")).strip()
+            raw_task_id = args.get("task_id")
+            raw_bucket = args.get("bucket")
+            if isinstance(raw_task_id, str) and raw_task_id.strip():
+                res = self.files.read_tenant_document(
+                    user_id=ctx.twin_user_id,
+                    workspace_id=ctx.workspace_id,
+                    filename=filename,
+                    task_id=raw_task_id.strip(),
+                )
+            elif isinstance(raw_bucket, str) and raw_bucket.strip():
+                res = self.files.read_tenant_document(
+                    user_id=ctx.twin_user_id,
+                    workspace_id=ctx.workspace_id,
+                    filename=filename,
+                    bucket=raw_bucket.strip(),
+                )
+            else:
+                res = None
+                for attempt in (
+                    {"task_id": ctx.task_id},
+                    {"bucket": "generated"},
+                    {"bucket": "uploads"},
+                ):
+                    try:
+                        res = self.files.read_tenant_document(
+                            user_id=ctx.twin_user_id,
+                            workspace_id=ctx.workspace_id,
+                            filename=filename,
+                            **attempt,
+                        )
+                        break
+                    except FileNotFoundError:
+                        continue
+                if res is None:
+                    raise FileNotFoundError(f"File not found: {filename}")
+            return (
+                f"File: {res.path.name} ({res.file_type}, {res.size_bytes} bytes)\n"
+                f"Metadata: {json.dumps(res.metadata)}\n\n{res.wrapped_text}"
+            )
+
+        async def _workspace_file_write_handler(args: dict[str, Any], ctx: ExecutionContext) -> str:
+            if not ctx.twin_user_id or not ctx.workspace_id:
+                raise PermissionError(
+                    "Tenant context (twin_user_id and workspace_id) is required."
+                )
+            filename = str(args.get("filename", "")).strip()
+            content = str(args.get("content", ""))
+            kind = str(args.get("kind") or "document").strip() or "document"
+            ref = self.files.save_tenant_artifact(
+                user_id=ctx.twin_user_id,
+                workspace_id=ctx.workspace_id,
+                task_id=ctx.task_id,
+                filename=filename,
+                content=content,
+                kind=kind,
+            )
+            if ref["storageRef"] not in ctx.artifacts:
+                ctx.artifacts.append(ref["storageRef"])
+            return json.dumps(ref, indent=2)
 
         async def _load_skill_handler(args: dict[str, Any], ctx: ExecutionContext) -> str:
             name = str(args.get("skill_name", "")).strip()
@@ -1170,6 +1258,18 @@ class Orchestrator:
             ),
             ToolBinding(
                 definition=ToolDefinition(
+                    name="fetch_page",
+                    description="Retrieve and extract readable text from a public HTTP/HTTPS URL.",
+                    parameters_schema={
+                        "type": "object",
+                        "properties": {"url": {"type": "string"}},
+                        "required": ["url"],
+                    },
+                ),
+                handler=_fetch_page_handler,
+            ),
+            ToolBinding(
+                definition=ToolDefinition(
                     name="python_exec",
                     description="Execute Python code inside the agent's isolated workspace (no access to host secrets).",
                     parameters_schema={
@@ -1234,6 +1334,49 @@ class Orchestrator:
                     },
                 ),
                 handler=_file_write_handler,
+            ),
+            ToolBinding(
+                definition=ToolDefinition(
+                    name="workspace_file_list",
+                    description="List tenant-isolated workspace files using logical storageRefs.",
+                    parameters_schema={
+                        "type": "object",
+                        "properties": {"task_id": {"type": "string"}},
+                    },
+                ),
+                handler=_workspace_file_list_handler,
+            ),
+            ToolBinding(
+                definition=ToolDefinition(
+                    name="workspace_file_read",
+                    description="Read a file strictly from the authenticated tenant's isolated workspace.",
+                    parameters_schema={
+                        "type": "object",
+                        "properties": {
+                            "filename": {"type": "string"},
+                            "bucket": {"type": "string", "enum": ["uploads", "generated"]},
+                            "task_id": {"type": "string"},
+                        },
+                        "required": ["filename"],
+                    },
+                ),
+                handler=_workspace_file_read_handler,
+            ),
+            ToolBinding(
+                definition=ToolDefinition(
+                    name="workspace_file_write",
+                    description="Save a tenant-isolated workspace artifact and return its logical metadata reference.",
+                    parameters_schema={
+                        "type": "object",
+                        "properties": {
+                            "filename": {"type": "string"},
+                            "content": {"type": "string"},
+                            "kind": {"type": "string"},
+                        },
+                        "required": ["filename", "content"],
+                    },
+                ),
+                handler=_workspace_file_write_handler,
             ),
             ToolBinding(
                 definition=ToolDefinition(
@@ -2077,3 +2220,7 @@ class Orchestrator:
                     error=safe_err,
                 ),
             )
+
+    async def execute_specialist_task(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Run a bounded prebuilt specialist team task for the authenticated web control plane."""
+        return await self.specialist_executor.execute(payload)
