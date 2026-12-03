@@ -1,7 +1,9 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { ArrowRight, CheckCircle2, FolderKanban, Sparkles, UserCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useSession } from "@/components/app/SessionProvider";
 import {
@@ -10,6 +12,7 @@ import {
   type ProfileDomains,
 } from "@/lib/api/milestone";
 import { DOMAIN_LABELS, ONBOARDING_V1_QUESTIONS, TOTAL_QUESTIONS } from "@/lib/onboarding/questions";
+import { SPECIALIST_TEAMS } from "@/lib/site";
 
 const WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
 
@@ -52,10 +55,16 @@ export default function AppHomePage() {
   const specQuestion = ONBOARDING_V1_QUESTIONS[8];
   const factCount = domains ? Object.values(domains).flat().length : 0;
 
+  const statusTag = finished
+    ? "TWIN READY"
+    : status === "in_progress"
+      ? "SETUP IN PROGRESS"
+      : "AWAITING INTRO";
+
   const lead = !session
     ? ""
     : status === "not_started"
-      ? `Welcome back, ${session.displayName}. Your Twin has not been introduced yet , ten short questions change that.`
+      ? `Welcome back, ${session.displayName}. Your Twin has not been introduced yet — ten short questions change that.`
       : finished
         ? `Welcome back, ${session.displayName}. Your Twin is built: ${spelled(
             state?.progress.answeredCount ?? 0
@@ -65,112 +74,196 @@ export default function AppHomePage() {
           } of ${TOTAL_QUESTIONS} answers so far. The rest takes four minutes.`;
 
   return (
-    <>
-      {/* intro , "Lead line over four columns" */}
-      <section className="mx-auto w-full max-w-[var(--max-width)] px-[var(--gutter)] pb-[96px] pt-[72px] md:pt-[96px]">
-        <h1 className="max-w-[24ch] text-[clamp(1.375rem,2.2vw,2rem)] font-normal leading-[1.2] tracking-[-0.01em]">
-          {lead}
-        </h1>
+    <div className="mx-auto w-full max-w-[var(--max-width)] px-[var(--gutter)] pb-16 pt-8 md:pt-12">
+      {/* Hero Command Hub Banner */}
+      <section className="rounded-2xl border border-border-strong bg-surface-2 p-6 sm:p-8">
+        <div className="flex flex-col justify-between gap-6 md:flex-row md:items-center">
+          <div className="flex items-start gap-4">
+            <div className="studio-stage relative size-14 shrink-0 overflow-hidden rounded-2xl p-1 shadow-[0_0_24px_-6px_rgba(155,199,159,0.5)]">
+              <Image
+                src="/assets/brand/noa-front.png"
+                alt="Noa mascot"
+                width={56}
+                height={56}
+                priority
+                className="size-full scale-110 object-contain"
+              />
+            </div>
+            <div>
+              <span className="inline-flex items-center gap-2 rounded-full border border-aurora-forest/40 bg-surface-brand px-2.5 py-0.5 font-mono text-[0.6875rem] tracking-wider text-aurora-sage">
+                <span className="size-1.5 rounded-full bg-aurora-sage" aria-hidden="true" />
+                {statusTag}
+              </span>
+              <h1 className="mt-3 max-w-[34ch] font-display text-[clamp(1.375rem,2vw,1.9rem)] font-semibold leading-[1.2] tracking-[-0.015em] text-foreground">
+                {lead}
+              </h1>
+            </div>
+          </div>
 
-        <div className="mt-[72px] grid gap-x-6 gap-y-10 text-[0.9375rem] leading-[1.45] md:grid-cols-4">
-          <div>
-            <p className="text-aurora-muted">
-              <strong className="font-semibold text-aurora-ink">Your account. </strong>
-              {session?.displayName}, {session?.email}. Signed in as {session?.role} of one
-              workspace on this device.
-            </p>
-          </div>
-          <div>
-            <p className="text-aurora-muted">
-              <strong className="font-semibold text-aurora-ink">Your Twin. </strong>
-              {statusSentence(state)}
-              {factCount > 0 && ` ${spelled(factCount)} facts are on file.`}
-            </p>
-          </div>
-          <div>
-            <p className="text-aurora-muted">
-              <strong className="font-semibold text-aurora-ink">Your workspace. </strong>
-              {session?.workspace.name}, created with your account. Everything your Twin learns
-              is filed inside it.
-            </p>
-          </div>
-          <div>
-            <p className="text-aurora-muted">
-              <strong className="font-semibold text-aurora-ink">What happens next. </strong>
-              {finished
-                ? "Read what your Twin knows, or add to it whenever something changes."
-                : "Answer the questions one at a time. Each answer is filed the moment you send it."}
-            </p>
-            <Button asChild size="lg" className="mt-5 h-11 px-5 text-base">
-              <Link href={finished ? "/app/twin" : "/app/onboarding"}>
-                {finished ? "See what your Twin knows" : status === "in_progress" ? "Resume onboarding" : "Start onboarding"}
-              </Link>
-            </Button>
-          </div>
+          <Button asChild size="lg" className="shrink-0 px-6 text-base">
+            <Link href={finished ? "/app/twin" : "/app/onboarding"}>
+              {finished ? "See what your Twin knows" : status === "in_progress" ? "Resume onboarding" : "Start onboarding"}
+              <ArrowRight className="size-4" aria-hidden="true" />
+            </Link>
+          </Button>
         </div>
       </section>
 
-      {/* showcase , "Frame run, one lifted": three fragments of the product */}
-      <section className="mx-auto w-full max-w-[var(--max-width)] px-[var(--gutter)] pb-[var(--section-y)]">
+      {/* 4-Card Bento Telemetry Grid */}
+      <section aria-label="Workspace summary" className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="rounded-2xl border border-border bg-surface-2 p-5">
+          <div className="flex items-center justify-between">
+            <span className="font-mono text-[0.7rem] uppercase tracking-wider text-aurora-sage">Account</span>
+            <UserCheck className="size-4 text-subtle-foreground" aria-hidden="true" />
+          </div>
+          <p className="mt-3 text-[0.95rem] font-medium text-foreground">{session?.displayName}</p>
+          <p className="mt-1 text-[0.875rem] leading-6 text-muted-foreground">
+            {session?.email}. Signed in as {session?.role} on this device.
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-border bg-surface-2 p-5">
+          <div className="flex items-center justify-between">
+            <span className="font-mono text-[0.7rem] uppercase tracking-wider text-aurora-sage">Your Twin</span>
+            <Sparkles className="size-4 text-subtle-foreground" aria-hidden="true" />
+          </div>
+          <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-surface-1" role="presentation">
+            <div
+              className="h-full rounded-full bg-aurora-forest transition-[width] duration-500"
+              style={{ width: `${state?.progress.percentComplete ?? 0}%` }}
+            />
+          </div>
+          <p className="mt-3 text-[0.875rem] leading-6 text-muted-foreground">
+            {statusSentence(state)}
+            {factCount > 0 && ` ${spelled(factCount)} facts are on file.`}
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-border bg-surface-2 p-5">
+          <div className="flex items-center justify-between">
+            <span className="font-mono text-[0.7rem] uppercase tracking-wider text-aurora-sage">Workspace</span>
+            <FolderKanban className="size-4 text-subtle-foreground" aria-hidden="true" />
+          </div>
+          <p className="mt-3 text-[0.95rem] font-medium text-foreground">{session?.workspace.name}</p>
+          <p className="mt-1 text-[0.875rem] leading-6 text-muted-foreground">
+            Everything your Twin learns is filed cleanly inside this workspace.
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-border bg-surface-2 p-5">
+          <div className="flex items-center justify-between">
+            <span className="font-mono text-[0.7rem] uppercase tracking-wider text-aurora-sage">Next Step</span>
+            <CheckCircle2 className="size-4 text-subtle-foreground" aria-hidden="true" />
+          </div>
+          <p className="mt-3 text-[0.95rem] font-medium text-foreground">
+            {finished ? "Review Twin Memory" : "Complete Onboarding"}
+          </p>
+          <p className="mt-1 text-[0.875rem] leading-6 text-muted-foreground">
+            {finished
+              ? "Read what your Twin knows, or add to it whenever something changes."
+              : "Answer the questions one at a time. Each answer is filed the moment you send it."}
+          </p>
+        </div>
+      </section>
+
+      {/* Specialist Roster Preview Strip */}
+      <section aria-label="Specialist fleet" className="mt-10">
+        <div className="flex items-baseline justify-between gap-4">
+          <h2 className="font-display text-[1.25rem] font-semibold tracking-tight text-foreground">
+            Specialist teams standing by
+          </h2>
+          <span className="font-mono text-[0.75rem] text-aurora-sage">5 PRESETS READY</span>
+        </div>
+
+        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          {SPECIALIST_TEAMS.map((team) => (
+            <div
+              key={team.id}
+              className="flex items-center gap-3 rounded-2xl border border-border bg-surface-1 p-3.5 transition-colors hover:border-border-strong"
+            >
+              <div
+                className="studio-stage relative size-11 shrink-0 overflow-hidden rounded-xl p-1"
+                style={{ boxShadow: `0 0 18px -6px ${team.accentHex}88` }}
+              >
+                <Image
+                  src={team.imageSrc}
+                  alt={team.name}
+                  width={44}
+                  height={44}
+                  className="size-full object-contain"
+                />
+              </div>
+              <div className="min-w-0">
+                <p className="truncate text-sm font-medium text-foreground">{team.shortName}</p>
+                <p className="font-mono text-[0.6875rem] text-subtle-foreground">{team.shapeLabel}</p>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* Showcase: How an answer is filed */}
+      <section aria-label="How an answer is filed" className="mt-12">
         <div className="grid gap-6 md:grid-cols-12">
           <div className="md:col-span-3">
-            <h2 className="text-[1.5rem] font-medium leading-tight tracking-tight">
+            <h2 className="font-display text-[1.4rem] font-semibold leading-tight tracking-tight text-foreground">
               How an answer is filed
             </h2>
             <Link
               href="/app/onboarding"
-              className="mt-3 inline-block text-[0.9375rem] text-aurora-ink underline underline-offset-4"
+              className="mt-3 inline-flex min-h-10 items-center text-[0.9375rem] text-aurora-sage underline underline-offset-4 hover:text-foreground"
             >
               Go to your questions
             </Link>
-            <p className="mt-16 hidden max-w-[26ch] text-[0.9375rem] leading-[1.45] text-aurora-muted md:block">
-              The question, the progress it feeds, and the fact it leaves behind. Real controls from
-              this app, at their own size.
+            <p className="mt-8 hidden max-w-[26ch] text-[0.9375rem] leading-[1.5] text-muted-foreground md:block">
+              The question, the progress it feeds, and the fact it leaves behind. Real controls from this app.
             </p>
           </div>
 
           <div className="flex flex-col items-stretch gap-4 md:col-span-9 md:flex-row md:items-end">
-            {/* frame 1: the question control */}
-            <div data-ui className="w-full rounded-[4px] bg-aurora-surface p-5 md:w-[38%]">
-              <p className="text-[0.9375rem] font-medium leading-snug">{specQuestion.prompt}</p>
+            {/* Frame 1: Question Control */}
+            <div data-ui className="w-full rounded-2xl border border-border bg-surface-2 p-5 md:w-[38%]">
+              <p className="text-[0.9375rem] font-medium leading-snug text-foreground">{specQuestion.prompt}</p>
               <div className="mt-3 flex flex-wrap gap-2">
                 {specQuestion.suggestedOptions.slice(0, 3).map((option, i) => (
                   <span
                     key={option}
-                    className={`rounded-md border px-2.5 py-1.5 text-[0.8125rem] ${
+                    className={`rounded-xl border px-2.5 py-1.5 text-[0.8125rem] ${
                       i === 0
-                        ? "border-aurora-forest bg-aurora-forest text-white"
-                        : "border-border text-aurora-muted"
+                        ? "border-aurora-sage/50 bg-surface-brand text-white"
+                        : "border-border bg-surface-1 text-muted-foreground"
                     }`}
                   >
                     {option}
                   </span>
                 ))}
               </div>
-              <p className="mt-4 text-[0.8125rem] text-aurora-muted">{specQuestion.description}</p>
+              <p className="mt-4 text-[0.8125rem] text-subtle-foreground">{specQuestion.description}</p>
             </div>
 
-            {/* frame 2: the lifted one , the filing slip */}
+            {/* Frame 2: Lifted Filing Slip */}
             <div
               data-ui
-              className="w-full rounded-[4px] bg-aurora-forest p-5 text-white md:w-[34%] md:min-h-[36vh]"
+              className="w-full rounded-2xl border border-aurora-sage/30 bg-surface-brand p-5 text-white md:min-h-[30vh] md:w-[34%]"
             >
-              <p className="text-[0.8125rem] text-white/80">{DOMAIN_LABELS[specQuestion.targetDomain]}</p>
-              <p className="mt-2 text-[1.0625rem] leading-snug">
-                Direct and concise , Action-oriented with clear next steps
+              <p className="font-mono text-[0.7rem] uppercase tracking-wider text-aurora-sage">
+                {DOMAIN_LABELS[specQuestion.targetDomain]}
               </p>
-              <p className="mt-4 text-[0.8125rem] text-white/80">
+              <p className="mt-3 text-[1.0625rem] leading-snug text-white">
+                Direct and concise · Action-oriented with clear next steps
+              </p>
+              <p className="mt-5 font-mono text-[0.7rem] text-white/75">
                 source: onboarding · status: confirmed
               </p>
             </div>
 
-            {/* frame 3: progress */}
-            <div data-ui className="w-full rounded-[4px] bg-aurora-surface p-5 md:w-[28%]">
-              <p className="text-[0.8125rem] text-aurora-muted">
-                {state ? `${state.progress.answeredCount} of ${TOTAL_QUESTIONS} answered` : `0 of ${TOTAL_QUESTIONS} answered`}
+            {/* Frame 3: Progress */}
+            <div data-ui className="w-full rounded-2xl border border-border bg-surface-2 p-5 md:w-[28%]">
+              <p className="font-mono text-[0.75rem] text-aurora-sage">
+                {state ? `${state.progress.answeredCount} / ${TOTAL_QUESTIONS} ANSWERED` : `0 / ${TOTAL_QUESTIONS} ANSWERED`}
               </p>
               <div
-                className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-aurora-obsidian/40"
+                className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-surface-1"
                 role="presentation"
               >
                 <div
@@ -178,13 +271,13 @@ export default function AppHomePage() {
                   style={{ width: `${state?.progress.percentComplete ?? 0}%` }}
                 />
               </div>
-              <p className="mt-4 text-[0.8125rem] leading-snug text-aurora-muted">
+              <p className="mt-4 text-[0.8125rem] leading-snug text-muted-foreground">
                 First question: {firstQuestion.prompt}
               </p>
             </div>
           </div>
         </div>
       </section>
-    </>
+    </div>
   );
 }

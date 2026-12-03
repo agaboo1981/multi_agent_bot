@@ -35,16 +35,17 @@ export function EarlyAccessForm() {
     }
 
     setStatus("loading");
-    // Simulate async work; no network call. Nothing is sent or stored.
     await new Promise((resolve) => setTimeout(resolve, 650));
     setStatus("success");
   }
 
   return (
-    <form onSubmit={onSubmit} noValidate className="w-full max-w-md" aria-describedby={statusId}>
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+    <form onSubmit={onSubmit} noValidate className="w-full" aria-describedby={statusId}>
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-end">
         <div className="flex-1 space-y-2">
-          <Label htmlFor={inputId}>Email address</Label>
+          <Label htmlFor={inputId} className="text-sm text-muted-foreground">
+            Email address
+          </Label>
           <Input
             id={inputId}
             name="email"
@@ -65,7 +66,13 @@ export function EarlyAccessForm() {
             className="h-11 bg-background"
           />
         </div>
-        <Button type="submit" size="lg" disabled={status === "loading"} className="h-11 px-5" aria-disabled={status === "loading"}>
+        <Button
+          type="submit"
+          size="default"
+          disabled={status === "loading"}
+          className="h-11 px-6 sm:h-11"
+          aria-disabled={status === "loading"}
+        >
           {status === "loading" ? "Joining…" : "Get Early Access"}
         </Button>
       </div>
@@ -76,14 +83,14 @@ export function EarlyAccessForm() {
         </p>
       ) : null}
 
-      <p className="mt-3 text-sm text-aurora-muted">{EARLY_ACCESS.note}</p>
+      <p className="mt-3 text-sm text-subtle-foreground">{EARLY_ACCESS.note}</p>
 
       <p id={statusId} aria-live="polite" className="sr-only">
         {status === "loading" ? "Processing" : status === "success" ? "Done" : ""}
       </p>
 
       {status === "success" ? (
-        <p role="status" className="mt-3 text-sm font-medium text-aurora-forest">
+        <p role="status" className="mt-3 text-sm font-medium text-aurora-sage">
           Thanks — you&apos;re on the demonstration list. No email was sent or saved; backend integration isn&apos;t connected yet.
         </p>
       ) : null}

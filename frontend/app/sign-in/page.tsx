@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { Eye, EyeOff } from "lucide-react";
 import { AuthShell } from "@/components/auth/AuthShell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,6 +15,7 @@ export default function SignInPage() {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [errors, setErrors] = useState<AuthFieldErrors>({});
   const [pending, setPending] = useState<"form" | "google" | null>(null);
 
@@ -45,24 +47,20 @@ export default function SignInPage() {
 
   return (
     <AuthShell
-      left="Your Twin"
-      right="is ready."
+      headline="Your Twin is ready."
       supporting="One session opens your workspace and everything your Twin already knows."
       textLink={{ label: "Back to site", href: "/" }}
       action={{ label: "Create account", href: "/sign-up" }}
-      reelTop={{ src: "/assets/misty-forest.jpg", alt: "" }}
-      reelBottom={{ src: "/assets/misty-forest-on-a-green-slope.jpg", alt: "" }}
-      credit="Photography: Artem Kavalerov and Mar Mkrtchyan, CC0, via Wikimedia Commons."
     >
-      <form onSubmit={handleSubmit} noValidate className="w-[min(26rem,72vw)] md:w-[26rem]">
-        <h1 className="text-[1.25rem] font-medium tracking-tight">Sign in</h1>
-        <p className="mt-1 text-[0.875rem] leading-5 text-aurora-muted">
+      <form onSubmit={handleSubmit} noValidate className="w-full">
+        <h1 className="font-display text-[1.25rem] font-semibold tracking-tight text-foreground">Sign in</h1>
+        <p className="mt-1 text-[0.875rem] leading-5 text-muted-foreground">
           Demonstration sign-in. Nothing is sent anywhere.
         </p>
 
         <div className="mt-6 space-y-4">
           <div className="space-y-1.5">
-            <Label htmlFor="email" className="text-[0.875rem]">
+            <Label htmlFor="email" className="text-[0.875rem] text-muted-foreground">
               Email
             </Label>
             <Input
@@ -70,11 +68,12 @@ export default function SignInPage() {
               name="email"
               type="email"
               autoComplete="email"
+              placeholder="you@example.com"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               aria-invalid={errors.email ? true : undefined}
               aria-describedby={errors.email ? "email-error" : undefined}
-              className="h-10 text-base"
+              className="h-11 text-base"
             />
             {errors.email && (
               <p id="email-error" role="alert" className="text-[0.8125rem] text-destructive">
@@ -85,22 +84,37 @@ export default function SignInPage() {
 
           <div className="space-y-1.5">
             <div className="flex items-baseline justify-between">
-              <Label htmlFor="password" className="text-[0.875rem]">
+              <Label htmlFor="password" className="text-[0.875rem] text-muted-foreground">
                 Password
               </Label>
-              <span className="text-[0.8125rem] text-aurora-muted">8 characters minimum</span>
+              <span className="font-mono text-[0.75rem] text-subtle-foreground">8+ chars</span>
             </div>
-            <Input
-              id="password"
-              name="password"
-              type="password"
-              autoComplete="current-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              aria-invalid={errors.password ? true : undefined}
-              aria-describedby={errors.password ? "password-error" : undefined}
-              className="h-10 text-base"
-            />
+            <div className="relative">
+              <Input
+                id="password"
+                name="password"
+                type={showPassword ? "text" : "password"}
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                aria-invalid={errors.password ? true : undefined}
+                aria-describedby={errors.password ? "password-error" : undefined}
+                className="h-11 pr-11 text-base"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? "Hide password" : "Show password"}
+                aria-pressed={showPassword}
+                className="absolute inset-y-0 right-0 inline-flex w-11 cursor-pointer items-center justify-center rounded-r-xl text-muted-foreground transition-colors hover:text-foreground"
+              >
+                {showPassword ? (
+                  <EyeOff className="size-4" aria-hidden="true" />
+                ) : (
+                  <Eye className="size-4" aria-hidden="true" />
+                )}
+              </button>
+            </div>
             {errors.password && (
               <p id="password-error" role="alert" className="text-[0.8125rem] text-destructive">
                 {errors.password}
@@ -118,7 +132,11 @@ export default function SignInPage() {
           {pending === "form" ? "Signing in…" : "Sign in"}
         </Button>
 
-        <p className="mt-5 text-center text-[0.8125rem] text-aurora-muted">or</p>
+        <div className="my-5 flex items-center gap-3">
+          <div className="h-px flex-1 bg-border" />
+          <span className="font-mono text-[0.7rem] uppercase tracking-wider text-subtle-foreground">or</span>
+          <div className="h-px flex-1 bg-border" />
+        </div>
 
         <Button
           type="button"
@@ -126,24 +144,24 @@ export default function SignInPage() {
           size="lg"
           onClick={handleGoogle}
           disabled={pending !== null}
-          className="mt-5 h-11 w-full text-base"
+          className="h-11 w-full text-base"
         >
           {pending === "google" ? "Opening…" : "Continue with Google"}
         </Button>
 
-        <p className="mt-5 text-[0.875rem] text-aurora-muted">
+        <p className="mt-5 text-[0.875rem] text-muted-foreground">
           New here?{" "}
-          <Link href="/sign-up" className="font-medium text-aurora-ink underline underline-offset-4">
+          <Link href="/sign-up" className="font-medium text-aurora-sage underline underline-offset-4 hover:text-foreground">
             Create an account
           </Link>
         </p>
-        <p className="mt-3 text-[0.8125rem] text-aurora-muted">
+        <p className="mt-3 text-[0.8125rem] text-subtle-foreground">
           Or{" "}
           <button
             type="button"
             onClick={handleDemo}
             disabled={pending !== null}
-            className="text-aurora-ink underline underline-offset-4 disabled:opacity-50"
+            className="cursor-pointer text-foreground underline underline-offset-4 hover:text-aurora-sage disabled:opacity-50"
           >
             open the demo account
           </button>{" "}

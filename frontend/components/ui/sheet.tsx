@@ -38,7 +38,7 @@ function SheetOverlay({
       data-slot="sheet-overlay"
       className={cn(
         // taste-skill-ignore: real menu scrim
-        "fixed inset-0 z-50 bg-black/10 duration-100 supports-backdrop-filter:backdrop-blur-xs data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0", // taste-skill-ignore: real menu scrim
+        "fixed inset-0 z-50 bg-black/65 duration-100 supports-backdrop-filter:backdrop-blur-xs data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0", // taste-skill-ignore: real menu scrim
         className
       )}
       {...props}

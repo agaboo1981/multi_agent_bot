@@ -1,7 +1,9 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useSession } from "@/components/app/SessionProvider";
@@ -39,7 +41,7 @@ export default function TwinProfilePage() {
 
   if (!profile) {
     return (
-      <div className="mx-auto w-full max-w-[var(--max-width)] px-[var(--gutter)] py-24 text-[0.9375rem] text-aurora-muted">
+      <div className="mx-auto w-full max-w-[var(--max-width)] px-[var(--gutter)] py-24 text-[0.9375rem] text-muted-foreground">
         Reading your profile…
       </div>
     );
@@ -55,124 +57,156 @@ export default function TwinProfilePage() {
       })
     : null;
 
-  return (
-    <div className="mx-auto w-full max-w-[var(--max-width)] px-[var(--gutter)] pb-8 pt-14 md:pt-20">
-      {/* Narrow column at 22% , the list blueprint's column. */}
-      <div className="md:pl-[8%] lg:pl-[6%]">
-        <div className="grid max-w-[64rem] gap-10 lg:grid-cols-[minmax(0,520px)_1fr] lg:items-start">
-          <div>
-            <h1 className="text-[1.5rem] font-medium leading-tight tracking-tight">
-              What your Twin knows
-            </h1>
-            <p className="mt-3 max-w-[46ch] text-[1rem] leading-relaxed text-aurora-muted">
-              {facts.length === 0
-                ? "Nothing is filed yet. Ten answers fill this page, each one kept with where it came from."
-                : `${facts.length} ${facts.length === 1 ? "fact" : "facts"} filed under eight domains${
-                    completedAt ? `, since ${completedAt}` : ""
-                  }.`}
-            </p>
+  const statusText =
+    profile.onboardingStatus === "completed"
+      ? "ONBOARDING COMPLETE"
+      : profile.onboardingStatus === "in_progress"
+        ? "ONBOARDING IN PROGRESS"
+        : "NOT STARTED";
 
-            {/* Display name, editable , the PATCH /api/v1/profile surface */}
-            <div className="mt-7" data-ui>
-              {editing ? (
-                <div className="flex flex-wrap items-center gap-2 rounded-[4px] bg-aurora-surface p-3">
-                  <label htmlFor="display-name" className="sr-only">
-                    Display name
-                  </label>
-                  <Input
-                    id="display-name"
-                    value={draftName}
-                    onChange={(e) => setDraftName(e.target.value)}
-                    className="h-9 w-56 bg-background text-base"
-                  />
-                  <Button size="sm" onClick={saveName} disabled={savingName} className="h-9 px-3 text-sm">
-                    {savingName ? "Saving…" : "Save"}
-                  </Button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditing(false);
-                      setDraftName(profile.displayName);
-                    }}
-                    className="px-1 text-[0.875rem] text-aurora-muted underline underline-offset-4 hover:text-aurora-ink"
-                  >
-                    Cancel
-                  </button>
-                </div>
-              ) : (
-                <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                  <p className="text-[1.0625rem] font-medium">{profile.displayName}</p>
-                  <button
-                    type="button"
-                    onClick={() => setEditing(true)}
-                    className="text-[0.875rem] text-aurora-muted underline underline-offset-4 hover:text-aurora-ink"
-                  >
-                    Change name
-                  </button>
-                </div>
-              )}
-              <p className="mt-2 text-[0.875rem] text-aurora-muted">
-                {profile.onboardingStatus === "completed"
-                  ? "Onboarding complete."
-                  : profile.onboardingStatus === "in_progress"
-                    ? "Onboarding in progress."
-                    : "Onboarding not started."}
-              </p>
+  return (
+    <div className="mx-auto w-full max-w-[var(--max-width)] px-[var(--gutter)] pb-16 pt-8 md:pt-12">
+      {/* Twin Identity Banner */}
+      <section className="rounded-2xl border border-border-strong bg-surface-2 p-6 sm:p-8">
+        <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-center">
+          <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
+            <div className="studio-stage relative size-20 shrink-0 overflow-hidden rounded-2xl p-1.5 shadow-[0_0_32px_-8px_rgba(155,199,159,0.5)]">
+              <Image
+                src="/assets/brand/noa-front.png"
+                alt="Noa User Twin avatar"
+                width={80}
+                height={80}
+                className="size-full scale-110 object-contain"
+              />
             </div>
 
-            {facts.length === 0 && (
-              <Button asChild size="lg" className="mt-6 h-11 px-5 text-base">
-                <Link href="/app/onboarding">
-                  {started ? "Resume the questions" : "Answer the ten questions"}
-                </Link>
-              </Button>
-            )}
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="rounded-full border border-aurora-forest/40 bg-surface-brand px-2.5 py-0.5 font-mono text-[0.6875rem] tracking-wider text-aurora-sage">
+                  {statusText}
+                </span>
+                <span className="rounded-full border border-border bg-surface-1 px-2.5 py-0.5 font-mono text-[0.6875rem] text-subtle-foreground">
+                  {facts.length} {facts.length === 1 ? "FACT" : "FACTS"} · 8 DOMAINS
+                </span>
+              </div>
+
+              <h1 className="mt-3 font-display text-[1.65rem] font-semibold tracking-tight text-foreground">
+                What your Twin knows
+              </h1>
+              <p className="mt-1.5 max-w-[54ch] text-[0.98rem] leading-relaxed text-muted-foreground">
+                {facts.length === 0
+                  ? "Nothing is filed yet. Ten answers fill this page, each one kept with where it came from."
+                  : `${facts.length} ${facts.length === 1 ? "fact" : "facts"} filed under eight domains${
+                      completedAt ? `, since ${completedAt}` : ""
+                    }.`}
+              </p>
+            </div>
           </div>
 
-          {/* A real photograph of this product's world, credited below. */}
-          <figure className="lg:pt-2">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src="/assets/moss-macro.jpg"
-              alt="Moss in close detail, green on dark bark"
-              width={1920}
-              height={1440}
-              loading="lazy"
-              className="aspect-[4/3] w-full object-cover brightness-[0.9] contrast-[1.03]"
-            />
-            <figcaption className="mt-2 text-[0.8125rem] text-aurora-muted">
-              “Moss macro” by User:Newt, CC BY-SA 3.0, via Wikimedia Commons.
-            </figcaption>
-          </figure>
+          <div className="shrink-0" data-ui>
+            {editing ? (
+              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-surface-1 p-2.5">
+                <label htmlFor="display-name" className="sr-only">
+                  Display name
+                </label>
+                <Input
+                  id="display-name"
+                  value={draftName}
+                  onChange={(e) => setDraftName(e.target.value)}
+                  className="h-10 w-48 bg-background text-sm"
+                />
+                <Button size="sm" onClick={saveName} disabled={savingName}>
+                  {savingName ? "Saving…" : "Save"}
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setEditing(false);
+                    setDraftName(profile.displayName);
+                  }}
+                >
+                  Cancel
+                </Button>
+              </div>
+            ) : (
+              <div className="flex items-center gap-3 rounded-xl border border-border bg-surface-1 px-4 py-2.5">
+                <div>
+                  <p className="font-mono text-[0.65rem] uppercase tracking-wider text-subtle-foreground">
+                    Display Name
+                  </p>
+                  <p className="text-[0.98rem] font-medium text-foreground">{profile.displayName}</p>
+                </div>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={() => setEditing(true)}
+                  aria-label="Change display name"
+                >
+                  <Pencil className="size-4" aria-hidden="true" />
+                </Button>
+              </div>
+            )}
+          </div>
         </div>
-      </div>
 
-      {/* The list: groups of two-ended rows, one plain word per group. */}
-      <div className="mt-20 md:pl-[8%] lg:pl-[6%]">
-        <h2 className="text-[1.5rem] font-medium tracking-tight">Every domain</h2>
+        {facts.length === 0 && (
+          <div className="mt-6 border-t border-border pt-5">
+            <Button asChild size="lg" className="px-6 text-base">
+              <Link href="/app/onboarding">
+                {started ? "Resume the questions" : "Answer the ten questions"}
+              </Link>
+            </Button>
+          </div>
+        )}
+      </section>
 
-        <div className="mt-8 max-w-[520px]">
+      {/* 8-Domain Bento Grid */}
+      <section aria-label="Twin memory domains" className="mt-10">
+        <div className="flex items-baseline justify-between gap-4">
+          <h2 className="font-display text-[1.35rem] font-semibold tracking-tight text-foreground">
+            Every domain
+          </h2>
+          <span className="font-mono text-[0.75rem] text-subtle-foreground">STRUCTURED PROFILE</span>
+        </div>
+
+        <div className="mt-5 grid gap-4 md:grid-cols-2">
           {ALL_PROFILE_DOMAINS.map((domain) => {
             const rows = profile.domains[domain];
             return (
-              <section key={domain} className="mb-10">
-                <h3 className="text-[1rem] text-aurora-muted">{DOMAIN_LABELS[domain]}</h3>
+              <section
+                key={domain}
+                className="flex flex-col rounded-2xl border border-border bg-surface-2 p-5"
+              >
+                <div className="flex items-center justify-between gap-2 border-b border-border pb-3">
+                  <h3 className="font-mono text-[0.75rem] uppercase tracking-wider text-aurora-sage">
+                    {DOMAIN_LABELS[domain]}
+                  </h3>
+                  <span className="rounded-full border border-border bg-surface-1 px-2 py-0.5 font-mono text-[0.6875rem] text-subtle-foreground">
+                    {rows.length}
+                  </span>
+                </div>
+
                 {rows.length === 0 ? (
-                  <p className="mt-2 text-[0.9375rem] text-aurora-muted/70">Nothing filed yet.</p>
+                  <p className="mt-4 text-[0.9rem] text-subtle-foreground">Nothing filed yet.</p>
                 ) : (
-                  <ul className="mt-2">
+                  <ul className="mt-4 space-y-2.5">
                     {rows.map((fact) => (
                       <li
                         key={fact.id}
-                        className="flex min-h-[38px] items-start justify-between gap-4 py-1.5 md:min-h-[34px]"
+                        className="flex items-start justify-between gap-4 rounded-xl border border-border bg-surface-1/80 px-3.5 py-2.5"
                       >
-                        <span className="text-[0.9375rem] leading-snug text-aurora-ink">
+                        <span className="text-[0.9375rem] leading-snug text-foreground">
                           {fact.value}
                           {fact.sensitivity !== "low" && (
-                            <span className="text-aurora-muted"> · {fact.sensitivity}</span>
+                            <span className="ml-1.5 font-mono text-[0.75rem] text-aurora-sage">
+                              · {fact.sensitivity}
+                            </span>
                           )}
                         </span>
-                        <span className="shrink-0 pt-0.5 text-[0.8125rem] text-aurora-muted">
+                        <span className="shrink-0 pt-0.5 font-mono text-[0.7rem] text-subtle-foreground">
                           {fact.source.replace(/_/g, " ")}
                         </span>
                       </li>
@@ -183,27 +217,22 @@ export default function TwinProfilePage() {
             );
           })}
         </div>
-      </div>
+      </section>
 
-      {/* cta , a plain sentence, one action */}
-      <div className="mt-[18svh] md:pl-[8%] lg:pl-[6%]">
-        <div className="max-w-[34ch]">
-          <p className="text-[1.25rem] leading-[1.4] text-aurora-ink">
-            Answer the ten questions again whenever something changes.
-          </p>
-          <div className="mt-6 flex flex-wrap items-center gap-5">
-            <Button asChild size="lg" className="h-11 px-5 text-base">
-              <Link href="/app/onboarding">Review your answers</Link>
-            </Button>
-            <Link
-              href="/app"
-              className="text-[0.9375rem] text-aurora-muted underline underline-offset-4 hover:text-aurora-ink"
-            >
-              Back to home
-            </Link>
-          </div>
+      {/* Bottom Action Card */}
+      <section className="mt-10 flex flex-col justify-between gap-4 rounded-2xl border border-border bg-surface-1 p-6 sm:flex-row sm:items-center">
+        <p className="max-w-[44ch] text-[1.05rem] leading-relaxed text-foreground">
+          Answer the ten questions again whenever something changes.
+        </p>
+        <div className="flex flex-wrap items-center gap-3">
+          <Button asChild size="lg" className="px-6 text-base">
+            <Link href="/app/onboarding">Review your answers</Link>
+          </Button>
+          <Button asChild variant="outline" size="lg">
+            <Link href="/app">Back to hub</Link>
+          </Button>
         </div>
-      </div>
+      </section>
     </div>
   );
 }

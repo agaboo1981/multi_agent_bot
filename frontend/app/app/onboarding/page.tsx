@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -124,63 +125,74 @@ export default function OnboardingPage() {
 
   if (!state || !question) {
     return (
-      <div className="mx-auto w-full max-w-[var(--max-width)] px-[var(--gutter)] py-24 text-[0.9375rem] text-aurora-muted">
+      <div className="mx-auto w-full max-w-[var(--max-width)] px-[var(--gutter)] py-24 text-[0.9375rem] text-muted-foreground">
         Loading your questions…
       </div>
     );
   }
 
-  /* -------------------------------------------------------------- */
-  /* Completed: the lead sentence, one action, then all ten answers */
-  /* -------------------------------------------------------------- */
   if (review) {
     return (
-      <div className="mx-auto w-full max-w-[var(--max-width)] px-[var(--gutter)] pb-[var(--section-y)] pt-16">
-        <div className="max-w-[34ch]">
-          <p className="text-[1.375rem] leading-[1.35] text-aurora-ink">
+      <div className="mx-auto w-full max-w-[var(--max-width)] px-[var(--gutter)] pb-[var(--section-y)] pt-10 md:pt-14">
+        <div className="rounded-2xl border border-border-strong bg-surface-2 p-6 sm:p-8">
+          <span className="font-mono text-[0.75rem] uppercase tracking-wider text-aurora-sage">
+            ONBOARDING COMPLETE
+          </span>
+          <h1 className="mt-3 max-w-[30ch] font-display text-[1.65rem] font-semibold leading-[1.25] text-foreground">
             Your Twin knows you now. These ten answers built it.
-          </p>
-          <div className="mt-6 flex flex-wrap items-center gap-5">
-            <Button asChild size="lg" className="h-11 px-5 text-base">
+          </h1>
+          <div className="mt-6 flex flex-wrap items-center gap-4">
+            <Button asChild size="lg" className="px-6 text-base">
               <Link href="/app/twin">See what your Twin knows</Link>
             </Button>
-            <button
+            <Button
               type="button"
+              variant="outline"
+              size="lg"
               onClick={() => {
                 setIndex(0);
                 setFromReview(true);
                 loadDraft(0);
               }}
-              className="text-[0.9375rem] text-aurora-muted underline underline-offset-4 transition-colors hover:text-aurora-ink"
             >
               Change an answer
-            </button>
+            </Button>
           </div>
         </div>
 
-        <h2 className="mt-24 text-[1.5rem] font-medium tracking-tight">Every answer</h2>
-        <ol className="mt-8 max-w-[52rem] space-y-8">
-          {state.questions.map((q) => {
+        <h2 className="mt-12 font-display text-[1.35rem] font-semibold tracking-tight text-foreground">
+          Every answer
+        </h2>
+        <ol className="mt-5 grid gap-4 md:grid-cols-2">
+          {state.questions.map((q, idx) => {
             const saved = state.answers.find((a) => a.questionKey === q.key);
             const value = saved?.structuredInterpretation?.combinedSummary || "Skipped";
             return (
-              <li key={q.key} className="grid gap-2 md:grid-cols-[1fr_auto] md:items-start md:gap-6">
+              <li
+                key={q.key}
+                className="flex flex-col justify-between gap-4 rounded-2xl border border-border bg-surface-2 p-5"
+              >
                 <div>
-                  <p className="text-[1.0625rem] font-medium leading-snug">{q.prompt}</p>
-                  <p className="mt-1.5 text-[1rem] leading-relaxed text-aurora-muted">{value}</p>
+                  <span className="font-mono text-[0.6875rem] uppercase tracking-wider text-aurora-sage">
+                    {String(idx + 1).padStart(2, "0")} · {DOMAIN_LABELS[q.targetDomain]}
+                  </span>
+                  <p className="mt-2 text-[1rem] font-medium leading-snug text-foreground">{q.prompt}</p>
+                  <p className="mt-1.5 text-[0.9375rem] leading-relaxed text-muted-foreground">{value}</p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const i = state.questions.findIndex((x) => x.key === q.key);
-                    setIndex(i);
-                    setFromReview(true);
-                    loadDraft(i);
-                  }}
-                  className="justify-self-start rounded-md px-2 py-1.5 text-[0.9375rem] text-aurora-muted transition-colors hover:text-aurora-ink md:justify-self-end"
-                >
-                  Change
-                </button>
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const i = state.questions.findIndex((x) => x.key === q.key);
+                      setIndex(i);
+                      setFromReview(true);
+                      loadDraft(i);
+                    }}
+                    className="inline-flex min-h-10 cursor-pointer items-center rounded-full border border-border bg-surface-1 px-3.5 text-[0.875rem] text-muted-foreground transition-colors hover:border-border-strong hover:text-foreground"
+                  >
+                    Change
+                  </button>
+                </div>
               </li>
             );
           })}
@@ -189,97 +201,39 @@ export default function OnboardingPage() {
     );
   }
 
-  /* -------------------------------------------------------------- */
-  /* The interview: question upper-left, the fragment, the dossier   */
-  /* -------------------------------------------------------------- */
   const answered = state.progress.answeredCount;
+  const stepLabel = `QUESTION ${String(index + 1).padStart(2, "0")} / ${TOTAL_QUESTIONS}`;
 
   return (
-    <div className="mx-auto w-full max-w-[var(--max-width)] px-[var(--gutter)] pb-[var(--section-y)] pt-8 md:pt-12">
-      {/* Phone keeps the progress where the thumb can see it. */}
-      <p className="mb-6 text-[0.875rem] tabular-nums text-aurora-muted md:hidden">
-        {answered} of {TOTAL_QUESTIONS} answered · {state.progress.percentComplete}%
+    <div className="mx-auto w-full max-w-[var(--max-width)] px-[var(--gutter)] pb-16 pt-8 md:pt-12">
+      <p className="mb-5 font-mono text-[0.75rem] tabular-nums text-aurora-sage md:hidden">
+        {answered} / {TOTAL_QUESTIONS} ANSWERED · {state.progress.percentComplete}%
       </p>
 
       <div className="grid gap-8 md:grid-cols-12 md:gap-6">
-        {/* upper-left: the question as the headline */}
-        <div className="md:col-span-4">
-          <h1 className="text-[clamp(1.75rem,2.6vw,2.5rem)] font-medium leading-[1.1] tracking-[-0.02em]">
-            {question.prompt}
-          </h1>
-          <p className="mt-4 max-w-[42ch] text-[1.0625rem] leading-relaxed text-aurora-muted">
-            {question.description}
-          </p>
-          {!question.required && (
-            <p className="mt-3 text-[0.875rem] text-aurora-muted">This one is optional.</p>
-          )}
+        {/* Question + Controls */}
+        <div className="md:col-span-8">
+          <div className="mb-6 rounded-2xl border border-border bg-surface-1 p-6 sm:p-7">
+            <div className="flex items-center gap-3">
+              <span className="inline-flex size-8 items-center justify-center rounded-xl border border-border bg-surface-brand">
+                <Image src="/assets/noa-logo.png" alt="" width={20} height={20} className="size-5 object-contain" />
+              </span>
+              <span className="font-mono text-[0.75rem] uppercase tracking-wider text-aurora-sage">
+                {stepLabel} · {DOMAIN_LABELS[question.targetDomain]}
+              </span>
+            </div>
 
-          {formError && (
-            <p role="alert" className="mt-5 text-[0.9375rem] text-destructive">
-              {formError}
+            <h1 className="mt-4 font-display text-[clamp(1.65rem,2.4vw,2.35rem)] font-semibold leading-[1.12] tracking-[-0.02em] text-foreground">
+              {question.prompt}
+            </h1>
+            <p className="mt-3 max-w-[48ch] text-[1.02rem] leading-relaxed text-muted-foreground">
+              {question.description}
             </p>
-          )}
-
-          <div className="mt-8 flex flex-wrap items-center gap-3">
-            {fromReview ? (
-              <>
-                <Button
-                  size="lg"
-                  onClick={() => submit("save")}
-                  disabled={pending}
-                  className="h-11 px-5 text-base"
-                >
-                  {pending ? "Saving…" : "Save answer"}
-                </Button>
-                <button
-                  type="button"
-                  onClick={() => setFromReview(false)}
-                  className="text-[0.9375rem] text-aurora-muted underline underline-offset-4 hover:text-aurora-ink"
-                >
-                  Back to all answers
-                </button>
-              </>
-            ) : (
-              <>
-                <Button
-                  size="lg"
-                  onClick={() => submit("continue")}
-                  disabled={pending}
-                  className="h-11 px-5 text-base"
-                >
-                  {pending
-                    ? "Filing…"
-                    : isLast
-                      ? "Complete onboarding"
-                      : "Continue"}
-                </Button>
-                {index > 0 && (
-                  <button
-                    type="button"
-                    onClick={goPrev}
-                    disabled={pending}
-                    className="text-[0.9375rem] text-aurora-muted underline underline-offset-4 hover:text-aurora-ink disabled:opacity-50"
-                  >
-                    Back
-                  </button>
-                )}
-                {!question.required && (
-                  <button
-                    type="button"
-                    onClick={() => submit("skip")}
-                    disabled={pending}
-                    className="text-[0.9375rem] text-aurora-muted underline underline-offset-4 hover:text-aurora-ink disabled:opacity-50"
-                  >
-                    Skip this one
-                  </button>
-                )}
-              </>
+            {!question.required && (
+              <p className="mt-2.5 font-mono text-[0.75rem] text-subtle-foreground">OPTIONAL QUESTION</p>
             )}
           </div>
-        </div>
 
-        {/* the working fragment at true size */}
-        <div className="md:col-span-5">
           <AnswerControl
             question={question}
             selected={selected}
@@ -292,8 +246,80 @@ export default function OnboardingPage() {
             }}
           />
 
-          {/* Plain list of what is already filed, present without any motion. */}
-          <div className="mt-6 md:hidden">
+          {formError && (
+            <p role="alert" className="mt-4 text-[0.9375rem] text-destructive">
+              {formError}
+            </p>
+          )}
+
+          <div className="mt-6 flex flex-wrap items-center gap-3">
+            {fromReview ? (
+              <>
+                <Button
+                  size="lg"
+                  onClick={() => submit("save")}
+                  disabled={pending}
+                  className="px-6 text-base"
+                >
+                  {pending ? "Saving…" : "Save answer"}
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="lg"
+                  onClick={() => setFromReview(false)}
+                >
+                  Back to all answers
+                </Button>
+              </>
+            ) : (
+              <>
+                <Button
+                  size="lg"
+                  onClick={() => submit("continue")}
+                  disabled={pending}
+                  className="px-6 text-base"
+                >
+                  {pending
+                    ? "Filing…"
+                    : isLast
+                      ? "Complete onboarding"
+                      : "Continue"}
+                </Button>
+                {index > 0 && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="lg"
+                    onClick={goPrev}
+                    disabled={pending}
+                  >
+                    Back
+                  </Button>
+                )}
+                {!question.required && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="lg"
+                    onClick={() => submit("skip")}
+                    disabled={pending}
+                  >
+                    Skip this one
+                  </Button>
+                )}
+              </>
+            )}
+          </div>
+
+          {!fromReview && !isLast && (
+            <p className="mt-8 text-[0.875rem] text-subtle-foreground">
+              {DOMAIN_LABELS[question.targetDomain]} will hold this answer. Next:{" "}
+              {state.questions[index + 1].prompt}
+            </p>
+          )}
+
+          <div className="mt-8 md:hidden">
             <TwinDossier
               questions={state.questions}
               answers={state.answers}
@@ -303,8 +329,8 @@ export default function OnboardingPage() {
           </div>
         </div>
 
-        {/* the pinned dossier */}
-        <div className="hidden md:col-span-3 md:block">
+        {/* Sticky Dossier */}
+        <div className="hidden md:col-span-4 md:block">
           <TwinDossier
             questions={state.questions}
             answers={state.answers}
@@ -313,13 +339,6 @@ export default function OnboardingPage() {
           />
         </div>
       </div>
-
-      {!fromReview && !isLast && (
-        <p className="mt-12 text-[0.875rem] text-aurora-muted">
-          {DOMAIN_LABELS[question.targetDomain]} will hold this answer. Next:{" "}
-          {state.questions[index + 1].prompt}
-        </p>
-      )}
     </div>
   );
 }

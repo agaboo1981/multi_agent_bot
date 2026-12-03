@@ -13,8 +13,7 @@ type AnswerControlProps = {
 };
 
 /**
- * The working fragment: real controls at their true size, with the question's
- * own suggested options as toggles and the free-text field beneath.
+ * The working fragment: tactile option pills and free-text input inside a Grok obsidian card.
  */
 export function AnswerControl({ question, selected, text, error, onChange }: AnswerControlProps) {
   function toggle(option: string) {
@@ -27,13 +26,13 @@ export function AnswerControl({ question, selected, text, error, onChange }: Ans
   }
 
   return (
-    <div data-ui className="rounded-[4px] bg-aurora-surface p-5 md:p-6">
+    <div data-ui className="rounded-2xl border border-border-strong bg-surface-2 p-5 sm:p-6">
       {question.suggestedOptions.length > 0 && (
-        <div className="space-y-2.5">
-          <Label className="text-[0.875rem] text-aurora-muted">
+        <div className="space-y-3">
+          <Label className="font-mono text-[0.75rem] uppercase tracking-wider text-aurora-sage">
             {question.allowMultiple ? "Pick all that fit" : "Pick one"}
           </Label>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-2.5">
             {question.suggestedOptions.map((option) => {
               const active = selected.includes(option);
               return (
@@ -42,10 +41,10 @@ export function AnswerControl({ question, selected, text, error, onChange }: Ans
                   type="button"
                   aria-pressed={active}
                   onClick={() => toggle(option)}
-                  className={`rounded-[6px] border px-3 py-2 text-left text-[0.875rem] transition-colors ${
+                  className={`min-h-11 cursor-pointer rounded-xl border px-3.5 py-2 text-left text-[0.9rem] transition-colors ${
                     active
-                      ? "border-aurora-forest bg-aurora-forest text-white"
-                      : "border-border bg-background text-aurora-ink hover:border-aurora-forest hover:bg-aurora-surface-2"
+                      ? "border-aurora-sage/60 bg-surface-brand text-white shadow-[0_0_20px_-8px_rgba(155,199,159,0.6)]"
+                      : "border-border bg-surface-1 text-foreground hover:border-border-strong hover:bg-surface-3"
                   }`}
                 >
                   {option}
@@ -57,8 +56,8 @@ export function AnswerControl({ question, selected, text, error, onChange }: Ans
       )}
 
       {question.allowFreeText && (
-        <div className="mt-5 space-y-2.5">
-          <Label htmlFor={`answer-${question.key}`} className="text-[0.875rem] text-aurora-muted">
+        <div className={question.suggestedOptions.length > 0 ? "mt-6 space-y-2.5" : "space-y-2.5"}>
+          <Label htmlFor={`answer-${question.key}`} className="font-mono text-[0.75rem] uppercase tracking-wider text-aurora-sage">
             {question.suggestedOptions.length > 0 ? "In your own words" : "Your answer"}
           </Label>
           <Textarea
@@ -72,7 +71,7 @@ export function AnswerControl({ question, selected, text, error, onChange }: Ans
                 ? "Add anything the options above missed."
                 : "Write as much as you like."
             }
-            className="min-h-[7.5rem] w-full resize-y rounded-[6px] border border-input bg-background px-3 py-2.5 text-base leading-relaxed"
+            className="min-h-[8rem] w-full resize-y rounded-xl border border-input bg-background px-3.5 py-3 text-base leading-relaxed"
           />
         </div>
       )}
