@@ -1,0 +1,52 @@
+{
+  "asset": "servant_drone.glb",
+  "style": "OpenBot-inspired plush felt shapes + Noa AI Twin happy crescent eyes",
+  "swappable_materials": {
+    "head": "Mat_Specialist_Head",
+    "eye": "Mat_Specialist_Eye"
+  },
+  "morph_targets": [
+    "Basis (Squircle)",
+    "Shape_Orb",
+    "Shape_Cloud",
+    "Shape_Drop",
+    "Shape_Hex"
+  ],
+  "specialist_teams": {
+    "web-development": {
+      "name": "Web Development",
+      "head_hex": "#9BC79F",
+      "eye_hex": "#FFFFFF",
+      "glow_hex": "#F3F8F3",
+      "default_shape": "Basis"
+    },
+    "app-development": {
+      "name": "App Development",
+      "head_hex": "#2DD4BF",
+      "eye_hex": "#FFFFFF",
+      "glow_hex": "#CCFBF1",
+      "default_shape": "Shape_Orb"
+    },
+    "research": {
+      "name": "Research",
+      "head_hex": "#A78BFA",
+      "eye_hex": "#FFFFFF",
+      "glow_hex": "#EDE9FE",
+      "default_shape": "Shape_Cloud"
+    },
+    "marketing-strategy": {
+      "name": "Marketing Strategy",
+      "head_hex": "#F59E0B",
+      "eye_hex": "#FFFFFF",
+      "glow_hex": "#FEF3C7",
+      "default_shape": "Shape_Drop"
+    },
+    "video-production": {
+      "name": "Video Production",
+      "head_hex": "#F87171",
+      "eye_hex": "#FFFFFF",
+      "glow_hex": "#FEE2E2",
+      "default_shape": "Shape_Hex"
+    }
+  }
+}

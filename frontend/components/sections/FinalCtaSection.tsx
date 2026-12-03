@@ -6,7 +6,7 @@ import { EARLY_ACCESS, FINAL_CTA } from "@/lib/site";
 export function FinalCtaSection() {
   return (
     <section id="early-access" className="relative overflow-hidden bg-aurora-bg px-[var(--gutter)] py-[var(--section-y)]">
-      <SectionBackdrop src="/assets/aurora.jpg" overlayClassName="bg-white/88 dark:bg-aurora-obsidian/85" />
+      <SectionBackdrop src="/assets/aurora.jpg" overlayClassName="bg-aurora-obsidian/85" />
       <div className="relative z-10 mx-auto grid w-full max-w-[var(--max-width)] gap-12 lg:grid-cols-[1fr_1fr] lg:items-center">
         <div>
           <Reveal as="h2" className="text-[clamp(1.9rem,1.4rem+1.8vw,3rem)] text-aurora-ink">

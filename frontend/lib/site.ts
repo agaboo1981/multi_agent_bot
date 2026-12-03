@@ -1,15 +1,16 @@
 // Single source of truth for product copy and placeholders.
-// Product name is intentionally a temporary placeholder. Replace `[PRODUCT NAME]`
-// here once the final name is decided.
-export const PRODUCT_NAME = "[PRODUCT NAME]";
+export const PRODUCT_NAME = "Noa";
 
 export const SITE = {
   name: PRODUCT_NAME,
-  tagline: "One mind. An entire team.",
+  tagline: "Meet Noa.",
   description:
     "A personal AI operating environment. One personal intelligence that understands how you think, coordinates specialised AI teams, and turns your ideas into real work.",
   earlyAccessHref: "#early-access",
   exploreHref: "#product",
+  signInHref: "/sign-in",
+  signUpHref: "/sign-up",
+  appHref: "/app",
 } as const;
 
 export type NavLink = { label: string; href: string };
@@ -29,23 +30,20 @@ export const FOOTER_PRODUCT_LINKS: readonly NavLink[] = [
 
 // Placeholders. Not real pages, contacts, or company details.
 export const PLACEHOLDER_LINKS = {
-  signIn: { label: "Sign In", note: "Sign in placeholder — authentication not implemented." },
   about: { label: "About", href: "#", note: "About placeholder." },
   contact: { label: "Contact", href: "#", note: "Contact placeholder — no invented details." },
   privacy: { label: "Privacy Policy", href: "#", note: "Privacy policy placeholder." },
   terms: { label: "Terms of Service", href: "#", note: "Terms of service placeholder." },
 } as const;
 
-export type TwinHighlight = { title: string; body: string };
-
-export const USER_TWIN_HIGHLIGHTS: readonly TwinHighlight[] = [
-  { title: "Understands your goals and preferences", body: "Knows what you are trying to achieve and how you like to work." },
-  { title: "Learns your working style over time", body: "Adapts to your rhythm, tone, and decisions as you use it." },
-  { title: "Remembers important project context", body: "Carries context across a project so you do not repeat yourself." },
-  { title: "Coordinates specialist teams", body: "Routes work to the right specialists and keeps them aligned." },
-  { title: "Keeps you informed about progress", body: "Surfaces clear, organised updates as work moves forward." },
-  { title: "Acts as your primary point of contact", body: "One consistent intelligence to talk to, instead of many tools." },
-];
+export const USER_TWIN_STORY = {
+  lead: "Noa starts with one person: you.",
+  paragraphs: [
+    "Your User Twin learns what you're trying to achieve, how you like to work, and the context behind each project. It remembers the decisions, the tone, the details you'd otherwise repeat. It keeps the work moving in your direction.",
+    "When there's real work to do, your Twin brings in the right specialists. Web, app, marketing, research, video. They plan, build, and execute together. Your Twin keeps them aligned, keeps you informed, and comes back when a decision needs you.",
+  ],
+  closing: "One running memory. One point of contact. A team that moves around you.",
+} as const;
 
 export type SpecialistTeam = {
   id: string;

@@ -1,74 +1,14 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 
-@custom-variant dark (&:where(.dark, .dark *));
-
 /* ------------------------------------------------------------------ */
 /* Aurora Field — design tokens                                        */
 /* Official palette: #050807 #0F271A #487F48 #9BC79F #FFFFFF           */
+/* Dark is the only theme.                                              */
 /* ------------------------------------------------------------------ */
 
 :root {
-  /* shadcn-compatible tokens, mapped onto Aurora Field. Light mode. */
-  --background: #ffffff;
-  --foreground: #050807;
-
-  --card: #ffffff;
-  --card-foreground: #050807;
-  --popover: #ffffff;
-  --popover-foreground: #050807;
-
-  --primary: #0f271a;
-  --primary-foreground: #ffffff;
-  --secondary: color-mix(in oklab, #9bc79f 24%, #ffffff);
-  --secondary-foreground: #0f271a;
-
-  --muted: color-mix(in oklab, #9bc79f 14%, #ffffff);
-  --muted-foreground: #0f271a;
-
-  --accent: color-mix(in oklab, #487f48 12%, #ffffff);
-  --accent-foreground: #0f271a;
-
-  --destructive: #8a2318;
-  --destructive-foreground: #ffffff;
-
-  --border: color-mix(in oklab, #0f271a 16%, #ffffff);
-  --input: color-mix(in oklab, #0f271a 20%, #ffffff);
-  --ring: #487f48;
-
-  --radius: 0.5rem;
-
-  /* Aurora Field brand tokens */
-  --aurora-bg: #ffffff;
-  --aurora-surface: color-mix(in oklab, #9bc79f 12%, #ffffff);
-  --aurora-surface-2: color-mix(in oklab, #9bc79f 22%, #ffffff);
-  --aurora-ink: #050807;
-  --aurora-muted: #0f271a;
-  --aurora-forest: #487f48;
-  --aurora-sage: #9bc79f;
-  --aurora-deep: #0f271a;
-  --aurora-obsidian: #050807;
-
-  /* Type scale (5 steps) */
-  --step--1: clamp(0.8125rem, 0.78rem + 0.15vw, 0.875rem);
-  --step-0: clamp(1rem, 0.96rem + 0.2vw, 1.125rem);
-  --step-1: clamp(1.25rem, 1.1rem + 0.6vw, 1.5rem);
-  --step-2: clamp(1.75rem, 1.4rem + 1.4vw, 2.5rem);
-  --step-3: clamp(2.5rem, 1.8rem + 3vw, 4.5rem);
-
-  /* Layout */
-  --gutter: clamp(1rem, 4vw, 2rem);
-  --section-y: clamp(5rem, 9vw, 9rem);
-  --max-width: 78rem;
-
-  /* Motion */
-  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-  --dur-fast: 140ms;
-  --dur-base: 240ms;
-  --dur-slow: 420ms;
-}
-
-.dark {
+  /* shadcn-compatible tokens, mapped onto Aurora Field. */
   --background: #050807;
   --foreground: #ffffff;
 
@@ -95,7 +35,10 @@
   --input: color-mix(in oklab, #9bc79f 22%, transparent);
   --ring: #9bc79f;
 
-  /* Aurora Field brand tokens — dark (primary identity) */
+  --radius: 0.5rem;
+  --button-radius: 1rem;
+
+  /* Aurora Field brand tokens */
   --aurora-bg: #050807;
   --aurora-surface: #0f271a;
   --aurora-surface-2: color-mix(in oklab, #0f271a 70%, #050807);
@@ -105,6 +48,24 @@
   --aurora-sage: #9bc79f;
   --aurora-deep: #0f271a;
   --aurora-obsidian: #050807;
+
+  /* Type scale (5 steps) */
+  --step--1: clamp(0.8125rem, 0.78rem + 0.15vw, 0.875rem);
+  --step-0: clamp(1rem, 0.96rem + 0.2vw, 1.125rem);
+  --step-1: clamp(1.25rem, 1.1rem + 0.6vw, 1.5rem);
+  --step-2: clamp(1.75rem, 1.4rem + 1.4vw, 2.5rem);
+  --step-3: clamp(2.5rem, 1.8rem + 3vw, 4.5rem);
+
+  /* Layout */
+  --gutter: clamp(1rem, 4vw, 2rem);
+  --section-y: clamp(5rem, 9vw, 9rem);
+  --max-width: 78rem;
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 140ms;
+  --dur-base: 240ms;
+  --dur-slow: 420ms;
 }
 
 @theme inline {
@@ -246,3 +207,5 @@
     will-change: auto;
   }
 }
+
+

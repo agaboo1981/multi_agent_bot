@@ -1,6 +1,6 @@
-# Aurora Field frontend
+# Noa frontend
 
-A standalone public landing page for the Aurora Field product concept. Built with Next.js (App Router), TypeScript, Tailwind CSS, shadcn/ui, Lucide, and Framer Motion.
+A standalone public landing page for the Noa product concept. Built with Next.js (App Router), TypeScript, Tailwind CSS, shadcn/ui, Lucide, and Framer Motion.
 
 The backend in this repository is untouched. This app lives entirely in `frontend/` and runs independently.
 
@@ -33,8 +33,8 @@ npm start
 ## What is implemented
 
 - Responsive header with product navigation, a placeholder Sign In, theme toggle, early-access CTA, and a mobile sheet menu.
-- Hero: “One mind. An entire team.” with supporting copy, both CTAs, and an original SVG User Twin constellation.
-- Meet Your User Twin: six highlights plus the constellation visual.
+- Hero: “Meet Noa.” with supporting copy and both CTAs.
+- Meet Your User Twin: a narrative introduction to the User Twin and specialist teams.
 - Specialist AI Teams: Web Development, App Development, Marketing Strategy, Research, and Video Production.
 - How It Works: three stages, from telling your Twin to reviewing results.
 - Natural Interaction: Voice, Chat, and Hybrid.
@@ -47,7 +47,7 @@ npm start
 
 | What | Where |
 | --- | --- |
-| Product name placeholder | `lib/site.ts` → `PRODUCT_NAME` |
+| Product name | `lib/site.ts` → `PRODUCT_NAME` |
 | All section copy | `lib/site.ts` |
 | Palette and theme tokens | `app/globals.css` |
 | Metadata | `app/layout.tsx` |
@@ -55,7 +55,7 @@ npm start
 | Atmosphere imagery | `public/assets/` |
 | Image credits | footer in `components/layout/SiteFooter.tsx` and `assets/credits.json` |
 
-The product name is intentionally `[PRODUCT NAME]`. Replacing `PRODUCT_NAME` updates the header, footer, metadata, CTA copy, and form copy.
+The product name is set to `Noa`. Replacing `PRODUCT_NAME` updates the footer, metadata, CTA copy, and form copy.
 
 ## Demo-only behaviour
 

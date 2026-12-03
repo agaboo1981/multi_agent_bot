@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import { Inter } from "next/font/google";
 import "./globals.css";
-import { ThemeProvider } from "@/components/layout/ThemeProvider";
 import { SITE } from "@/lib/site";
 
 const inter = Inter({
@@ -11,7 +10,7 @@ const inter = Inter({
 });
 
 export const metadata: Metadata = {
-  title: `${SITE.name} — ${SITE.tagline}`,
+  title: SITE.name,
   description: SITE.description,
   // Placeholder; no real domain/social configured.
   applicationName: SITE.name,
@@ -25,13 +24,12 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <noscript>
           <style>{`.reveal{opacity:1!important;transform:none!important;}`}</style>
         </noscript>
-        <ThemeProvider>
-          <a href="#main" className="skip-link">
-            Skip to content
-          </a>
-          {children}
-        </ThemeProvider>
+        <a href="#main" className="skip-link">
+          Skip to content
+        </a>
+        {children}
       </body>
     </html>
   );
 }
+

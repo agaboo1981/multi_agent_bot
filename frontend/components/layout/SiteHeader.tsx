@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { useState } from "react";
 import { Menu } from "lucide-react";
@@ -13,16 +14,14 @@ import {
   SheetTitle,
   SheetTrigger,
 } from "@/components/ui/sheet";
-import { ThemeToggle } from "@/components/layout/ThemeToggle";
-import { NAV_LINKS, PLACEHOLDER_LINKS, SITE } from "@/lib/site";
+import { NAV_LINKS, SITE } from "@/lib/site";
 
 function Wordmark() {
   return (
-    <Link href="#" className="flex items-center gap-2 font-medium tracking-tight text-aurora-ink" aria-label={`${SITE.name} home`}>
-      <span className="relative inline-flex size-7 items-center justify-center rounded-md bg-aurora-forest" aria-hidden>
-        <span className="size-2.5 rounded-full bg-white" />
+    <Link href="#" className="inline-flex items-center font-medium tracking-tight text-aurora-ink" aria-label={`${SITE.name} home`}>
+      <span className="inline-flex size-10 items-center justify-center rounded-full bg-aurora-surface">
+        <Image src="/assets/noa-logo.png" alt="" width={36} height={36} priority className="size-9 object-contain" />
       </span>
-      <span className="text-[1.05rem]">{SITE.name}</span>
     </Link>
   );
 }
@@ -48,15 +47,9 @@ export function SiteHeader() {
         </nav>
 
         <div className="hidden items-center gap-2 lg:flex">
-          {/* Sign in is a visual placeholder; no authentication. */}
-          <span
-            className="px-3 py-2 text-[0.95rem] text-aurora-muted"
-            title={PLACEHOLDER_LINKS.signIn.note}
-            aria-label={PLACEHOLDER_LINKS.signIn.note}
-          >
-            {PLACEHOLDER_LINKS.signIn.label}
-          </span>
-          <ThemeToggle />
+          <Button asChild variant="ghost" size="lg" className="h-10 px-3 text-[0.95rem]">
+            <Link href={SITE.signInHref}>Sign In</Link>
+          </Button>
           <Button asChild size="lg" className="h-10 px-4">
             <Link href={SITE.earlyAccessHref}>Get Early Access</Link>
           </Button>
@@ -64,10 +57,9 @@ export function SiteHeader() {
 
         {/* Mobile */}
         <div className="flex items-center gap-1 lg:hidden">
-          <ThemeToggle />
           <Sheet open={open} onOpenChange={setOpen}>
             <SheetTrigger asChild>
-              <Button type="button" variant="ghost" size="icon" aria-label="Open menu" className="rounded-md">
+              <Button type="button" variant="ghost" size="icon" aria-label="Open menu">
                 <Menu className="size-5" aria-hidden />
               </Button>
             </SheetTrigger>
@@ -88,9 +80,11 @@ export function SiteHeader() {
                   </SheetClose>
                 ))}
                 <div className="my-2" />
-                <span className="px-3 py-2 text-sm text-aurora-muted" title={PLACEHOLDER_LINKS.signIn.note}>
-                  {PLACEHOLDER_LINKS.signIn.label} (placeholder)
-                </span>
+                <SheetClose asChild>
+                  <Link href={SITE.signInHref} className="rounded-md px-3 py-3 text-base text-aurora-ink hover:bg-aurora-surface">
+                    Sign In
+                  </Link>
+                </SheetClose>
                 <SheetClose asChild>
                   <Button asChild className="mt-2">
                     <Link href={SITE.earlyAccessHref}>Get Early Access</Link>

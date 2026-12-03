@@ -12,7 +12,7 @@ type SectionBackdropProps = {
 export function SectionBackdrop({
   src,
   priority = false,
-  overlayClassName = "bg-white/90 dark:bg-aurora-obsidian/85",
+  overlayClassName = "bg-aurora-obsidian/85",
 }: SectionBackdropProps) {
   return (
     <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden>
