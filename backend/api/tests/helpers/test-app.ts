@@ -56,6 +56,19 @@ export function createTestPrisma(): PrismaClient {
 export async function resetDatabase(prisma: PrismaClient): Promise<void> {
   await prisma.$executeRawUnsafe(`
     TRUNCATE TABLE
+      billing_webhook_events,
+      payment_transactions,
+      usage_records,
+      usage_reservations,
+      credit_ledger_entries,
+      credit_accounts,
+      allowance_periods,
+      subscription_events,
+      subscriptions,
+      plan_entitlements,
+      top_up_packages,
+      billing_plans,
+      model_pricing_rates,
       task_output_artifacts,
       task_events,
       task_approvals,

@@ -6,7 +6,6 @@ import json
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any
 
 from multi_agent_system.memory.database import DatabaseManager
 from multi_agent_system.providers.base import LLMMessage, ToolDefinition
@@ -309,14 +308,26 @@ class ModelRouter:
         configured_providers: set[str],
         preferred_provider: str | None = None,
         preferred_model: str | None = None,
+        max_cost_tier: int | None = None,
+        allowed_providers: frozenset[str] | set[str] | None = None,
     ) -> list[ModelProfile]:
         """Rank compatible models by context capacity, tool support, capability fit, cost, and reliability."""
         now = time.time()
         required_ctx = int(classification.estimated_input_tokens * 1.15) + 512
+        configured_lower = {p.lower() for p in configured_providers}
+        allowed_lower = (
+            {p.lower() for p in allowed_providers}
+            if allowed_providers
+            else None
+        )
         candidates: list[tuple[float, ModelProfile]] = []
 
         for prof in self.list_models(active_only=True):
-            if prof.provider not in configured_providers:
+            if prof.provider not in configured_providers and prof.provider.lower() not in configured_lower:
+                continue
+            if allowed_lower is not None and prof.provider.lower() not in allowed_lower:
+                continue
+            if max_cost_tier is not None and prof.cost_tier > max_cost_tier:
                 continue
             if prof.cooldown_until > now:
                 continue
@@ -329,8 +340,11 @@ class ModelRouter:
             score = 0.0
             if preferred_provider and preferred_model and prof.provider == preferred_provider and prof.model_id == preferred_model:
                 score += 2.0
-            if classification.task_type in prof.capabilities or "general" in prof.capabilities:
-                score += 3.0
+            is_specialized = classification.task_type not in ("simple_chat", "general")
+            if classification.task_type in prof.capabilities:
+                score += 6.5 if is_specialized else 3.0
+            elif "general" in prof.capabilities:
+                score += 1.0 if is_specialized else 3.0
             if classification.task_type == "simple_chat" and prof.is_free:
                 score += 2.0
             if classification.requires_large_context and prof.context_window >= 100000:

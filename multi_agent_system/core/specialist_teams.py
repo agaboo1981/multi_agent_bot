@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import math
 import re
+import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -14,6 +16,7 @@ from multi_agent_system.agents.base_agent import (
     BaseAgent,
     ExecutionContext,
     ToolBinding,
+    parse_model_policy,
 )
 from multi_agent_system.core.secure_execution import (
     DISALLOWED_SPECIALIST_TOOLS,
@@ -30,6 +33,59 @@ from multi_agent_system.providers.base import LLMMessage, ToolDefinition
 
 if TYPE_CHECKING:
     from multi_agent_system.core.orchestrator import Orchestrator
+
+_BILLABLE_TOOL_NAMES: frozenset[str] = frozenset(
+    {"web_search", "fetch_page", "fetch_webpage"}
+)
+
+
+def _aggregate_usage_telemetry(
+    model_calls: list[dict[str, Any]],
+    specialist_executions: int,
+    tool_events: list[dict[str, Any]],
+    duration_ms: float,
+) -> dict[str, Any]:
+    """Aggregate per-call model telemetry into the control-plane usage wire contract."""
+    calls = list(model_calls or [])
+    prompt_tokens = sum(int(c.get("promptTokens") or 0) for c in calls)
+    completion_tokens = sum(int(c.get("completionTokens") or 0) for c in calls)
+    total_tokens = sum(int(c.get("totalTokens") or 0) for c in calls)
+    last_provider = (str(calls[-1].get("provider") or "").strip() or None) if calls else None
+    last_model = (str(calls[-1].get("model") or "").strip() or None) if calls else None
+    billable_tool_calls = sum(
+        1
+        for ev in (tool_events or [])
+        if isinstance(ev, dict)
+        and ev.get("toolName") in _BILLABLE_TOOL_NAMES
+        and bool(ev.get("allowed", False))
+        and ev.get("status") != "blocked"
+    )
+    costs = [c.get("reportedCostUsd") for c in calls]
+    if calls and all(
+        c is not None
+        and isinstance(c, (int, float))
+        and not isinstance(c, bool)
+        and math.isfinite(float(c))
+        and float(c) >= 0.0
+        for c in costs
+    ):
+        reported_cost_usd: float | None = round(sum(float(c) for c in costs), 12)
+    else:
+        reported_cost_usd = None
+
+    return {
+        "promptTokens": prompt_tokens,
+        "completionTokens": completion_tokens,
+        "totalTokens": total_tokens,
+        "provider": last_provider,
+        "model": last_model,
+        "aiRequests": len(calls),
+        "specialistExecutions": max(0, int(specialist_executions)),
+        "billableToolCalls": billable_tool_calls,
+        "durationMs": max(0, int(round(duration_ms))),
+        "reportedCostUsd": reported_cost_usd,
+        "modelCalls": calls,
+    }
 
 
 VALID_APPROVAL_ACTION_TYPES: frozenset[str] = frozenset(
@@ -869,6 +925,7 @@ class SpecialistTaskExecutor:
 
     async def execute(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Execute a bounded specialist task and return the structured control-plane response."""
+        t_start = time.monotonic()
         task_id = str(payload.get("taskId") or payload.get("task_id") or "").strip()
         user_id = str(payload.get("userId") or payload.get("user_id") or "").strip()
         workspace_id = str(payload.get("workspaceId") or payload.get("workspace_id") or "").strip()
@@ -888,6 +945,19 @@ class SpecialistTaskExecutor:
         timeout_ms = int(payload.get("timeoutMs") if payload.get("timeoutMs") is not None else (payload.get("timeout_ms") or 60000))
         timeout_sec = max(0.05, min(timeout_ms / 1000.0, 600.0))
 
+        raw_policy = payload.get("modelPolicy")
+        if raw_policy is None:
+            raw_policy = payload.get("model_policy")
+        policy_max_cost_tier, policy_allowed_providers, policy_max_token_budget = parse_model_policy(
+            raw_policy
+        )
+        team_budget = int(self.orchestrator.settings.default_task_token_budget)
+        effective_token_budget = (
+            min(team_budget, policy_max_token_budget)
+            if policy_max_token_budget is not None
+            else team_budget
+        )
+
         def _fail_response(
             *,
             code: str,
@@ -900,6 +970,7 @@ class SpecialistTaskExecutor:
             total_calls: int = 0,
             max_depth: int = 0,
             twin_ctx: UserTwinContext | None = None,
+            model_calls: list[dict[str, Any]] | None = None,
         ) -> dict[str, Any]:
             safe_msg = redact_sensitive_text(message)
             err_obj = {"code": code, "message": safe_msg, "retryable": retryable}
@@ -929,6 +1000,12 @@ class SpecialistTaskExecutor:
                     "maxDepthReached": max_depth,
                 },
                 "error": err_obj,
+                "usage": _aggregate_usage_telemetry(
+                    model_calls=model_calls or [],
+                    specialist_executions=total_calls,
+                    tool_events=tool_events or [],
+                    duration_ms=(time.monotonic() - t_start) * 1000.0,
+                ),
             }
 
         team = get_specialist_team(team_key)
@@ -1163,6 +1240,10 @@ class SpecialistTaskExecutor:
                 tool_audit_log=exec_ctx.tool_audit_log,
                 delegation_registry=exec_ctx.delegation_registry,
                 delegation_records=exec_ctx.delegation_records,
+                max_cost_tier=exec_ctx.max_cost_tier,
+                allowed_providers=exec_ctx.allowed_providers,
+                max_token_budget=exec_ctx.max_token_budget,
+                model_usage_events=exec_ctx.model_usage_events,
             )
 
             child_agent = self._build_ephemeral_agent(
@@ -1324,6 +1405,9 @@ class SpecialistTaskExecutor:
             allowed_tools=frozenset(allowed_tools_set),
             max_steps_override=team.max_steps_per_agent,
             approved_actions=approved_actions,
+            max_cost_tier=policy_max_cost_tier,
+            allowed_providers=policy_allowed_providers,
+            max_token_budget=effective_token_budget,
         )
 
         lead_agent = self._build_ephemeral_agent(
@@ -1354,6 +1438,7 @@ class SpecialistTaskExecutor:
                 total_calls=run_state["total_agent_calls"],
                 max_depth=run_state["max_depth_reached"],
                 twin_ctx=twin_ctx,
+                model_calls=root_ctx.model_usage_events,
             )
         except Exception as exc:
             return _fail_response(
@@ -1367,6 +1452,7 @@ class SpecialistTaskExecutor:
                 total_calls=run_state["total_agent_calls"],
                 max_depth=run_state["max_depth_reached"],
                 twin_ctx=twin_ctx,
+                model_calls=root_ctx.model_usage_events,
             )
 
         if not agent_res.success and root_ctx.pending_approval_request is None:
@@ -1381,6 +1467,7 @@ class SpecialistTaskExecutor:
                 total_calls=run_state["total_agent_calls"],
                 max_depth=run_state["max_depth_reached"],
                 twin_ctx=twin_ctx,
+                model_calls=root_ctx.model_usage_events,
             )
 
         normalized_result = parse_or_normalize_specialist_result(
@@ -1438,4 +1525,10 @@ class SpecialistTaskExecutor:
                 "maxDepthReached": run_state["max_depth_reached"],
             },
             "error": None,
+            "usage": _aggregate_usage_telemetry(
+                model_calls=root_ctx.model_usage_events,
+                specialist_executions=run_state["total_agent_calls"],
+                tool_events=root_ctx.tool_audit_log,
+                duration_ms=(time.monotonic() - t_start) * 1000.0,
+            ),
         }

@@ -13,6 +13,12 @@ import type { Queue } from "bullmq";
 import { AppError } from "../../shared/errors.js";
 import { redactJsonDetails, redactSensitiveText } from "../../shared/secret-guard.js";
 import type { AuthContext } from "../auth/auth.guard.js";
+import { assertSpecialistTaskEntitlements } from "../billing/entitlements.service.js";
+import {
+  DEFAULT_SPECIALIST_TASK_RESERVE_UNITS,
+  releaseUsageReservationByReference,
+  reserveUsageBudget,
+} from "../billing/usage.service.js";
 import type { SpecialistTaskJobData } from "./task.queue.js";
 import type { CreateTaskInput } from "./tasks.schemas.js";
 import { getSpecialistTeam, type SpecialistTeamKey } from "./teams.catalog.js";
@@ -208,6 +214,12 @@ export async function submitTaskThroughTwin(
   const timeoutMs = input.timeoutMs ?? team.limits.timeoutMs;
   const requiresApproval = detectConsequentialAction(evaluation.objective) !== null;
 
+  await assertSpecialistTaskEntitlements(prisma, auth.userId, auth.workspaceId, {
+    teamKey: team.key,
+    requestedTimeoutMs: input.timeoutMs,
+    estimatedUnits: DEFAULT_SPECIALIST_TASK_RESERVE_UNITS,
+  });
+
   const structuredContextRefs = {
     memoryIds: safeMemoryIds,
     documentRefs: (input.contextRefs?.documentRefs ?? []).map((r) =>
@@ -275,6 +287,20 @@ export async function submitTaskThroughTwin(
         ],
       });
 
+      await reserveUsageBudget(tx, {
+        userId: auth.userId,
+        workspaceId: auth.workspaceId,
+        referenceType: "specialist_task",
+        referenceId: task.id,
+        idempotencyKey: `specialist_task_${task.id}`,
+        estimatedUnits: DEFAULT_SPECIALIST_TASK_RESERVE_UNITS,
+        ttlMs: 25 * 60 * 60 * 1000,
+        metadata: {
+          teamKey: team.key,
+          projectSlug: input.projectSlug ?? null,
+        },
+      });
+
       return task;
     });
   } catch (err) {
@@ -317,6 +343,13 @@ export async function submitTaskThroughTwin(
         { jobId: `task_${createdTask.id}_run_0` }
       );
     } catch (err) {
+      await releaseUsageReservationByReference(
+        prisma,
+        "specialist_task",
+        createdTask.id,
+        "queue_enqueue_failed"
+      ).catch(() => false);
+
       const safeMsg = redactSensitiveText(
         err instanceof Error ? err.message : "Failed enqueueing specialist task."
       );
@@ -418,6 +451,13 @@ export async function expireOverdueApprovals(
               },
             },
           });
+
+          await releaseUsageReservationByReference(
+            tx,
+            "specialist_task",
+            item.taskId,
+            "approval_expired"
+          );
         }
       }
 
@@ -676,6 +716,13 @@ export async function cancelTask(
       },
     });
 
+    await releaseUsageReservationByReference(
+      tx,
+      "specialist_task",
+      task.id,
+      "task_cancelled"
+    );
+
     return tx.specialistTask.findUniqueOrThrow({
       where: { id: task.id },
     });
@@ -780,6 +827,13 @@ export async function resolveApproval(
             },
           },
         });
+
+        await releaseUsageReservationByReference(
+          tx,
+          "specialist_task",
+          approval.taskId,
+          "approval_expired"
+        );
       }
     });
 
@@ -948,6 +1002,13 @@ export async function resolveApproval(
           }) as object,
         },
       });
+
+      await releaseUsageReservationByReference(
+        tx,
+        "specialist_task",
+        task.id,
+        "approval_rejected"
+      );
     }
 
     const [freshApproval, freshTask] = await Promise.all([

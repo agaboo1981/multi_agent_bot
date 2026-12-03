@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import inspect
 import logging
+import time
 from typing import Any, Literal
 
 from fastapi import FastAPI, Request
@@ -10,9 +12,18 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from multi_agent_system.core.orchestrator import Orchestrator
+from multi_agent_system.core.specialist_teams import _aggregate_usage_telemetry
 from multi_agent_system.core.user_twin_context import verify_internal_request
 
 logger = logging.getLogger(__name__)
+
+
+class ModelPolicyPayload(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    max_cost_tier: int | None = Field(default=None, alias="maxCostTier", ge=0)
+    allowed_providers: list[str] | None = Field(default=None, alias="allowedProviders")
+    max_token_budget: int | None = Field(default=None, alias="maxTokenBudget", ge=1)
 
 
 class HistoryMessage(BaseModel):
@@ -29,6 +40,7 @@ class TwinRespondPayload(BaseModel):
     message_id: str = Field(alias="messageId", min_length=1)
     message: str = Field(min_length=1)
     history: list[HistoryMessage] = Field(default_factory=list)
+    model_policy: ModelPolicyPayload | None = Field(default=None, alias="modelPolicy")
 
 
 class SpecialistTaskContextPayload(BaseModel):
@@ -68,6 +80,7 @@ class SpecialistTaskExecutePayload(BaseModel):
     attempt: int = Field(default=1, ge=1)
     delegation_depth: int = Field(default=0, ge=0, alias="delegationDepth")
     timeout_ms: int = Field(default=60000, ge=100, le=600000, alias="timeoutMs")
+    model_policy: ModelPolicyPayload | None = Field(default=None, alias="modelPolicy")
 
 
 def _authorize_internal(request: Request, secret: str) -> JSONResponse | None:
@@ -117,15 +130,34 @@ def create_internal_app(orchestrator: Orchestrator, secret: str) -> FastAPI:
             len(payload.history),
         )
 
+        t_start = time.monotonic()
         session_id = f"web:{payload.workspace_id}:{payload.conversation_id}"
-        task, result = await orchestrator.execute_task(
-            instruction=payload.message,
-            agent_name="manager",
-            session_id=session_id,
-            twin_user_id=payload.user_id,
-            workspace_id=payload.workspace_id,
-            channel="web",
+        policy_dict = (
+            payload.model_policy.model_dump(exclude_none=True)
+            if payload.model_policy is not None
+            else None
         )
+        exec_kwargs: dict[str, Any] = {
+            "instruction": payload.message,
+            "agent_name": "manager",
+            "session_id": session_id,
+            "twin_user_id": payload.user_id,
+            "workspace_id": payload.workspace_id,
+            "channel": "web",
+            "model_policy": policy_dict,
+        }
+        try:
+            sig = inspect.signature(orchestrator.execute_task)
+            params = sig.parameters
+            accepts_var_kw = any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+            )
+            if not accepts_var_kw and "model_policy" not in params:
+                exec_kwargs.pop("model_policy", None)
+        except (TypeError, ValueError):
+            pass
+
+        task, result = await orchestrator.execute_task(**exec_kwargs)
 
         if not result.success:
             return JSONResponse(
@@ -133,10 +165,35 @@ def create_internal_app(orchestrator: Orchestrator, secret: str) -> FastAPI:
                 content={"error": "ai_engine_error"},
             )
 
-        return {
+        model_calls = list(getattr(result, "model_usage_events", []) or [])
+        usage = _aggregate_usage_telemetry(
+            model_calls=model_calls,
+            specialist_executions=len(getattr(task, "delegated_agents", []) or []),
+            tool_events=list(getattr(result, "tool_audit_log", []) or []),
+            duration_ms=(time.monotonic() - t_start) * 1000.0,
+        )
+        if not model_calls and (
+            result.token_usage.prompt_tokens
+            or result.token_usage.completion_tokens
+            or result.token_usage.total_tokens
+        ):
+            usage["promptTokens"] = int(result.token_usage.prompt_tokens)
+            usage["completionTokens"] = int(result.token_usage.completion_tokens)
+            usage["totalTokens"] = int(result.token_usage.total_tokens)
+
+        response_body: dict[str, Any] = {
             "content": result.summary,
             "engineTaskId": task.task_id,
         }
+        if (
+            model_calls
+            or result.token_usage.total_tokens > 0
+            or result.token_usage.prompt_tokens > 0
+            or result.token_usage.completion_tokens > 0
+            or payload.model_policy is not None
+        ):
+            response_body["usage"] = usage
+        return response_body
 
     @app.post("/internal/v1/twin/tasks/execute")
     async def twin_execute_specialist_task(

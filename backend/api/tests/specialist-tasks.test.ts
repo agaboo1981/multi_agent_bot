@@ -286,6 +286,12 @@ describe("Milestone 6 — Specialist Teams, Task Control Plane & Approvals", () 
       expect(body.task.teamKey).toBe(c.teamKey);
       expect(body.task.assignedAgentRole).toBe(c.leadRole);
       expect(body.task.status).toBe("assigned");
+
+      // Mark task completed so subsequent teams in the triage loop stay within free-plan maxConcurrentTasks=3
+      await prisma.specialistTask.update({
+        where: { id: body.task.id },
+        data: { status: "completed", completedAt: new Date() },
+      });
     }
 
     expect(addMock).toHaveBeenCalledTimes(5);

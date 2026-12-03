@@ -6,7 +6,6 @@ import asyncio
 import logging
 import time
 from datetime import datetime, timezone
-from typing import Any
 
 from multi_agent_system.config.secrets import SecretManager
 from multi_agent_system.config.settings import AgentModelConfig, SystemSettings
@@ -298,6 +297,8 @@ class ModelGateway:
         task_id: str | None = None,
         budget_limit: int | None = None,
         bypass_budget: bool = False,
+        max_cost_tier: int | None = None,
+        allowed_providers: frozenset[str] | set[str] | None = None,
     ) -> LLMResponse:
         """Generate an LLM response for a specific agent with explicit fallback reporting."""
         if task_id and not bypass_budget:
@@ -313,6 +314,30 @@ class ModelGateway:
             name for name, prov in self.providers.items() if prov.is_configured()
         }
 
+        allowed_lower = (
+            {p.lower() for p in allowed_providers}
+            if allowed_providers
+            else None
+        )
+        cost_tier_by_model: dict[tuple[str, str], int] = (
+            {
+                (prof.provider.lower(), prof.model_id): prof.cost_tier
+                for prof in self.router.list_models(active_only=False)
+            }
+            if max_cost_tier is not None
+            else {}
+        )
+
+        def _is_policy_allowed(prov_name: str, model_name: str) -> bool:
+            pname_lower = prov_name.lower()
+            if allowed_lower is not None and pname_lower not in allowed_lower:
+                return False
+            if max_cost_tier is not None:
+                tier = cost_tier_by_model.get((pname_lower, model_name))
+                if tier is None or tier > max_cost_tier:
+                    return False
+            return True
+
         # Check if explicit override exists or intelligent auto-routing should pick candidates
         classification = self.router.classify_request(
             messages=messages, system_prompt=system_prompt, tools=tools
@@ -325,12 +350,16 @@ class ModelGateway:
             and not self.settings.auto_routing_enabled
         )
         if explicit_override:
-            candidates.append((cfg.provider, cfg.model, 128000))
+            if _is_policy_allowed(cfg.provider, cfg.model):
+                candidates.append((cfg.provider, cfg.model, 128000))
             for fb_name in self.settings.provider_fallback_order:
-                if fb_name != cfg.provider and fb_name in self.providers:
-                    candidates.append(
-                        (fb_name, self.DEFAULT_FALLBACK_MODELS.get(fb_name, "router"), 128000)
-                    )
+                fb_mod = self.DEFAULT_FALLBACK_MODELS.get(fb_name, "router")
+                if (
+                    fb_name != cfg.provider
+                    and fb_name in self.providers
+                    and _is_policy_allowed(fb_name, fb_mod)
+                ):
+                    candidates.append((fb_name, fb_mod, 128000))
         else:
             pref_prov = None if cfg.provider == "auto" else cfg.provider
             pref_mod = None if cfg.model == "auto" else cfg.model
@@ -339,20 +368,37 @@ class ModelGateway:
                 configured_providers=configured_set,
                 preferred_provider=pref_prov,
                 preferred_model=pref_mod,
+                max_cost_tier=max_cost_tier,
+                allowed_providers=allowed_providers,
             )
             for prof in ranked:
                 candidates.append((prof.provider, prof.model_id, prof.context_window))
 
             # Guarantee explicit/fallback configured providers remain reachable even if not in registry
-            if pref_prov and pref_mod and (pref_prov, pref_mod) not in [(p, m) for p, m, _ in candidates]:
+            if (
+                pref_prov
+                and pref_mod
+                and (pref_prov, pref_mod) not in [(p, m) for p, m, _ in candidates]
+                and _is_policy_allowed(pref_prov, pref_mod)
+            ):
                 candidates.append((pref_prov, pref_mod, 128000))
             for fb_name in self.settings.provider_fallback_order:
                 fb_mod = self.DEFAULT_FALLBACK_MODELS.get(fb_name, "router")
-                if fb_name in configured_set and (fb_name, fb_mod) not in [(p, m) for p, m, _ in candidates]:
+                if (
+                    fb_name in configured_set
+                    and (fb_name, fb_mod) not in [(p, m) for p, m, _ in candidates]
+                    and _is_policy_allowed(fb_name, fb_mod)
+                ):
                     candidates.append((fb_name, fb_mod, 128000))
 
         primary_name = candidates[0][0] if candidates else cfg.provider
         primary_model = candidates[0][1] if candidates else cfg.model
+
+        if not candidates:
+            raise ProviderError(
+                "All configured AI providers failed: no candidate matched model policy.",
+                provider=primary_name,
+            )
 
         failure_reasons: list[str] = []
         for idx, (prov_name, model_name, ctx_win) in enumerate(candidates):

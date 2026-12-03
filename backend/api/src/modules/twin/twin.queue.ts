@@ -1,5 +1,11 @@
 import type { PrismaClient } from "@prisma/client";
 import { Queue, Worker, type ConnectionOptions } from "bullmq";
+import { resolveUserEntitlements } from "../billing/entitlements.service.js";
+import {
+  findActiveReservationByReference,
+  releaseUsageReservation,
+  settleUsageReservation,
+} from "../billing/usage.service.js";
 import type { ConversationMemoryJobData } from "../memory/memory.queue.js";
 import { AiEngineError, type AiEngineClient } from "./ai-engine.client.js";
 
@@ -7,6 +13,7 @@ export const TWIN_REPLY_QUEUE_NAME = "user-twin-replies";
 
 export interface TwinReplyJobData {
   assistantMessageId: string;
+  reservationId?: string;
 }
 
 function parseRedisConnection(redisUrl: string): ConnectionOptions {
@@ -44,14 +51,32 @@ export async function processTwinReply(
 ): Promise<"completed" | "skipped" | "failed"> {
   const isFinalAttempt = options.isFinalAttempt ?? true;
 
+  const activeReservation = data.reservationId
+    ? await prisma.usageReservation.findUnique({ where: { id: data.reservationId } })
+    : await findActiveReservationByReference(
+        prisma,
+        "twin_message",
+        data.assistantMessageId
+      );
+
+  async function releaseIfActive(reason: string): Promise<void> {
+    if (activeReservation && activeReservation.status === "active") {
+      await releaseUsageReservation(prisma, activeReservation.id, reason).catch(
+        () => undefined
+      );
+    }
+  }
+
   const assistantMsg = await prisma.message.findUnique({
     where: { id: data.assistantMessageId },
   });
   if (!assistantMsg || assistantMsg.role !== "assistant" || assistantMsg.status !== "pending") {
+    await releaseIfActive("twin_reply_skipped");
     return "skipped";
   }
 
   if (!assistantMsg.replyToId) {
+    await releaseIfActive("missing_user_message");
     await prisma.message.update({
       where: { id: assistantMsg.id },
       data: {
@@ -68,6 +93,7 @@ export async function processTwinReply(
     where: { id: assistantMsg.replyToId },
   });
   if (!userMsg) {
+    await releaseIfActive("missing_user_message");
     await prisma.message.update({
       where: { id: assistantMsg.id },
       data: {
@@ -100,6 +126,12 @@ export async function processTwinReply(
     content: m.content,
   }));
 
+  const ent = await resolveUserEntitlements(
+    prisma,
+    assistantMsg.userId,
+    assistantMsg.workspaceId
+  );
+
   try {
     const reply = await aiClient.respond({
       userId: assistantMsg.userId,
@@ -108,6 +140,11 @@ export async function processTwinReply(
       messageId: assistantMsg.id,
       message: userMsg.content,
       history,
+      modelPolicy: {
+        maxCostTier: ent.modelPolicy.maxCostTier,
+        allowedProviders: ent.modelPolicy.allowedProviders,
+        maxTokenBudget: ent.limits.maxRequestCostUnits * 100,
+      },
     });
 
     const now = new Date();
@@ -125,6 +162,18 @@ export async function processTwinReply(
         where: { id: assistantMsg.conversationId },
         data: { lastMessageAt: now },
       });
+
+      if (activeReservation && activeReservation.status === "active") {
+        await settleUsageReservation(tx, {
+          reservationId: activeReservation.id,
+          usage: {
+            ...(reply.usage ?? {}),
+            aiRequests: reply.usage?.aiRequests ?? 1,
+          },
+          conversationId: assistantMsg.conversationId,
+          now,
+        });
+      }
     });
 
     if (memoryQueue) {
@@ -153,6 +202,8 @@ export async function processTwinReply(
     if (engineErr.retryable && !isFinalAttempt) {
       throw engineErr;
     }
+
+    await releaseIfActive(engineErr.code);
 
     await prisma.message.update({
       where: { id: assistantMsg.id },

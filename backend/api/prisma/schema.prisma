@@ -88,6 +88,80 @@ enum ApprovalActionType {
   sensitive_operation
 }
 
+enum SubscriptionStatus {
+  pending
+  active
+  past_due
+  cancelled
+  expired
+  suspended
+}
+
+enum RolloverPolicy {
+  none
+  capped
+  full
+}
+
+enum UsageResourceType {
+  ai_tokens
+  ai_request
+  specialist_execution
+  task_duration
+  tool_call
+  file_storage
+}
+
+enum UsageCostSource {
+  provider_reported
+  configured_rate
+  unpriced
+}
+
+enum CreditEntryType {
+  top_up
+  bonus_grant
+  usage_debit
+  adjustment
+  refund
+  reversal
+  expiration
+}
+
+enum CreditEntryStatus {
+  pending
+  posted
+  voided
+}
+
+enum ReservationStatus {
+  active
+  settled
+  released
+  expired
+}
+
+enum PaymentPurpose {
+  subscription
+  top_up
+}
+
+enum PaymentStatus {
+  initiated
+  pending
+  succeeded
+  failed
+  cancelled
+  refunded
+}
+
+enum WebhookEventStatus {
+  received
+  processed
+  ignored
+  failed
+}
+
 model User {
   id          String   @id @default(uuid()) @db.Uuid
   clerkUserId String   @unique @map("clerk_user_id")
@@ -112,6 +186,14 @@ model User {
   decidedTaskApprovals TaskApproval[]        @relation("TaskApprovalDecider")
   taskEvents           TaskEvent[]
   taskOutputArtifacts  TaskOutputArtifact[]
+  subscriptions        Subscription[]
+  subscriptionEvents   SubscriptionEvent[]
+  allowancePeriods     AllowancePeriod[]
+  creditAccounts       CreditAccount[]
+  creditLedgerEntries  CreditLedgerEntry[]
+  usageReservations    UsageReservation[]
+  usageRecords         UsageRecord[]
+  paymentTransactions  PaymentTransaction[]
 
   @@map("users")
 }
@@ -138,6 +220,14 @@ model Workspace {
   taskApprovals       TaskApproval[]
   taskEvents          TaskEvent[]
   taskOutputArtifacts TaskOutputArtifact[]
+  subscriptions       Subscription[]
+  subscriptionEvents  SubscriptionEvent[]
+  allowancePeriods    AllowancePeriod[]
+  creditAccounts      CreditAccount[]
+  creditLedgerEntries CreditLedgerEntry[]
+  usageReservations   UsageReservation[]
+  usageRecords        UsageRecord[]
+  paymentTransactions PaymentTransaction[]
 
   @@index([ownerUserId])
   @@map("workspaces")
@@ -329,6 +419,7 @@ model Conversation {
   workspace       Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   messages        Message[]
   specialistTasks SpecialistTask[]
+  usageRecords    UsageRecord[]
 
   @@index([userId, workspaceId, lastMessageAt])
   @@map("conversations")
@@ -396,6 +487,7 @@ model SpecialistTask {
   approvals    TaskApproval[]
   events       TaskEvent[]
   artifacts    TaskOutputArtifact[]
+  usageRecords UsageRecord[]
 
   @@unique([userId, idempotencyKey])
   @@index([userId, workspaceId, status, createdAt])
@@ -480,4 +572,376 @@ model TaskOutputArtifact {
   @@index([userId, workspaceId, projectSlug])
   @@map("task_output_artifacts")
 }
+
+model BillingPlan {
+  id                  String   @id @default(uuid()) @db.Uuid
+  code                String   @unique @db.VarChar(64)
+  name                String   @db.VarChar(120)
+  description         String?  @db.Text
+  tier                Int      @default(0)
+  currency            String   @default("NGN") @db.VarChar(8)
+  monthlyPriceMinor   Int?     @map("monthly_price_minor")
+  billingIntervalDays Int      @default(30) @map("billing_interval_days")
+  pricingConfigured   Boolean  @default(false) @map("pricing_configured")
+  isDefault           Boolean  @default(false) @map("is_default")
+  isActive            Boolean  @default(true) @map("is_active")
+  metadataJson        Json     @default("{}") @map("metadata_json")
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  entitlements        PlanEntitlement?
+  subscriptions       Subscription[]
+  allowancePeriods    AllowancePeriod[]
+  paymentTransactions PaymentTransaction[]
+
+  @@index([isActive, isDefault])
+  @@map("billing_plans")
+}
+
+model PlanEntitlement {
+  id                        String         @id @default(uuid()) @db.Uuid
+  planId                    String         @unique @map("plan_id") @db.Uuid
+  weeklyUsageAllowanceUnits Int            @map("weekly_usage_allowance_units")
+  dailyUsageCapUnits        Int            @map("daily_usage_cap_units")
+  weeklySpecialistTaskLimit Int            @map("weekly_specialist_task_limit")
+  maxConcurrentTasks        Int            @map("max_concurrent_tasks")
+  maxFileStorageBytes       BigInt         @map("max_file_storage_bytes")
+  maxExecutionTimeMs        Int            @map("max_execution_time_ms")
+  maxRequestCostUnits       Int            @map("max_request_cost_units")
+  maxTaskCostUnits          Int            @map("max_task_cost_units")
+  allowedTeamsJson          Json           @default("[]") @map("allowed_teams_json")
+  allowedModelProvidersJson Json           @default("[]") @map("allowed_model_providers_json")
+  maxModelCostTier          Int            @default(1) @map("max_model_cost_tier")
+  rolloverPolicy            RolloverPolicy @default(none) @map("rollover_policy")
+  rolloverCapUnits          Int            @default(0) @map("rollover_cap_units")
+  gracePeriodDays           Int            @default(3) @map("grace_period_days")
+  createdAt                 DateTime       @default(now()) @map("created_at")
+  updatedAt                 DateTime       @updatedAt @map("updated_at")
+
+  plan BillingPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+
+  @@map("plan_entitlements")
+}
+
+model Subscription {
+  id                      String             @id @default(uuid()) @db.Uuid
+  userId                  String             @map("user_id") @db.Uuid
+  workspaceId             String             @map("workspace_id") @db.Uuid
+  planId                  String             @map("plan_id") @db.Uuid
+  status                  SubscriptionStatus @default(pending)
+  rollingAnchorAt         DateTime           @map("rolling_anchor_at")
+  currentPeriodStart      DateTime           @map("current_period_start")
+  currentPeriodEnd        DateTime           @map("current_period_end")
+  cancelAtPeriodEnd       Boolean            @default(false) @map("cancel_at_period_end")
+  cancelledAt             DateTime?          @map("cancelled_at")
+  gracePeriodEndsAt       DateTime?          @map("grace_period_ends_at")
+  suspendedAt             DateTime?          @map("suspended_at")
+  expiredAt               DateTime?          @map("expired_at")
+  paymentProvider         String?            @map("payment_provider") @db.VarChar(40)
+  providerSubscriptionRef String?            @map("provider_subscription_ref") @db.VarChar(160)
+  metadataJson            Json               @default("{}") @map("metadata_json")
+  createdAt               DateTime           @default(now()) @map("created_at")
+  updatedAt               DateTime           @updatedAt @map("updated_at")
+
+  user                User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace           Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  plan                BillingPlan          @relation(fields: [planId], references: [id], onDelete: Restrict)
+  events              SubscriptionEvent[]
+  allowancePeriods    AllowancePeriod[]
+  paymentTransactions PaymentTransaction[]
+
+  @@unique([userId, workspaceId])
+  @@index([status, currentPeriodEnd])
+  @@index([status, gracePeriodEndsAt])
+  @@map("subscriptions")
+}
+
+model SubscriptionEvent {
+  id             String              @id @default(uuid()) @db.Uuid
+  subscriptionId String              @map("subscription_id") @db.Uuid
+  userId         String              @map("user_id") @db.Uuid
+  workspaceId    String              @map("workspace_id") @db.Uuid
+  eventType      String              @map("event_type") @db.VarChar(64)
+  fromStatus     SubscriptionStatus? @map("from_status")
+  toStatus       SubscriptionStatus? @map("to_status")
+  fromPlanId     String?             @map("from_plan_id") @db.Uuid
+  toPlanId       String?             @map("to_plan_id") @db.Uuid
+  actor          String              @db.VarChar(80)
+  reason         String?             @db.Text
+  metadataJson   Json                @default("{}") @map("metadata_json")
+  createdAt      DateTime            @default(now()) @map("created_at")
+
+  subscription Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace    Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([subscriptionId, createdAt])
+  @@index([userId, workspaceId, createdAt])
+  @@map("subscription_events")
+}
+
+model AllowancePeriod {
+  id             String    @id @default(uuid()) @db.Uuid
+  userId         String    @map("user_id") @db.Uuid
+  workspaceId    String    @map("workspace_id") @db.Uuid
+  planId         String    @map("plan_id") @db.Uuid
+  subscriptionId String?   @map("subscription_id") @db.Uuid
+  anchorKey      String    @map("anchor_key") @db.VarChar(100)
+  anchorAt       DateTime  @map("anchor_at")
+  periodIndex    Int       @map("period_index")
+  periodStart    DateTime  @map("period_start")
+  periodEnd      DateTime  @map("period_end")
+  grantedUnits   Int       @map("granted_units")
+  rolloverUnits  Int       @default(0) @map("rollover_units")
+  usedUnits      Int       @default(0) @map("used_units")
+  reservedUnits  Int       @default(0) @map("reserved_units")
+  tasksLimit     Int       @map("tasks_limit")
+  tasksUsed      Int       @default(0) @map("tasks_used")
+  status         String    @default("active") @db.VarChar(24)
+  closedAt       DateTime? @map("closed_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  user              User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace         Workspace          @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  plan              BillingPlan        @relation(fields: [planId], references: [id], onDelete: Restrict)
+  subscription      Subscription?      @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+  usageReservations UsageReservation[]
+  usageRecords      UsageRecord[]
+
+  @@unique([userId, workspaceId, anchorKey, periodIndex])
+  @@index([userId, workspaceId, status, periodEnd])
+  @@index([status, periodEnd])
+  @@map("allowance_periods")
+}
+
+model TopUpPackage {
+  id                String   @id @default(uuid()) @db.Uuid
+  code              String   @unique @db.VarChar(64)
+  name              String   @db.VarChar(120)
+  description       String?  @db.Text
+  creditUnits       Int      @map("credit_units")
+  currency          String   @default("NGN") @db.VarChar(8)
+  priceMinor        Int?     @map("price_minor")
+  pricingConfigured Boolean  @default(false) @map("pricing_configured")
+  expiryDays        Int?     @map("expiry_days")
+  isActive          Boolean  @default(true) @map("is_active")
+  metadataJson      Json     @default("{}") @map("metadata_json")
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  paymentTransactions PaymentTransaction[]
+
+  @@index([isActive])
+  @@map("top_up_packages")
+}
+
+model CreditAccount {
+  id                  String    @id @default(uuid()) @db.Uuid
+  userId              String    @map("user_id") @db.Uuid
+  workspaceId         String    @map("workspace_id") @db.Uuid
+  cachedBalanceUnits  Int       @default(0) @map("cached_balance_units")
+  cachedReservedUnits Int       @default(0) @map("cached_reserved_units")
+  lastReconciledAt    DateTime? @map("last_reconciled_at")
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+
+  user                User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace           Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  ledgerEntries       CreditLedgerEntry[]
+  usageReservations   UsageReservation[]
+  usageRecords        UsageRecord[]
+  paymentTransactions PaymentTransaction[]
+
+  @@unique([userId, workspaceId])
+  @@map("credit_accounts")
+}
+
+model CreditLedgerEntry {
+  id                String            @id @default(uuid()) @db.Uuid
+  accountId         String            @map("account_id") @db.Uuid
+  userId            String            @map("user_id") @db.Uuid
+  workspaceId       String            @map("workspace_id") @db.Uuid
+  entryType         CreditEntryType   @map("entry_type")
+  status            CreditEntryStatus @default(posted)
+  amountUnits       Int               @map("amount_units")
+  balanceAfterUnits Int?              @map("balance_after_units")
+  idempotencyKey    String            @map("idempotency_key") @db.VarChar(160)
+  referenceType     String?           @map("reference_type") @db.VarChar(64)
+  referenceId       String?           @map("reference_id") @db.VarChar(160)
+  description       String?           @db.VarChar(300)
+  expiresAt         DateTime?         @map("expires_at")
+  metadataJson      Json              @default("{}") @map("metadata_json")
+  createdAt         DateTime          @default(now()) @map("created_at")
+
+  account   CreditAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  user      User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([accountId, idempotencyKey])
+  @@index([accountId, status, createdAt])
+  @@index([userId, workspaceId, createdAt])
+  @@index([entryType, status, expiresAt])
+  @@map("credit_ledger_entries")
+}
+
+model UsageReservation {
+  id                     String            @id @default(uuid()) @db.Uuid
+  userId                 String            @map("user_id") @db.Uuid
+  workspaceId            String            @map("workspace_id") @db.Uuid
+  allowancePeriodId      String?           @map("allowance_period_id") @db.Uuid
+  creditAccountId        String?           @map("credit_account_id") @db.Uuid
+  referenceType          String            @map("reference_type") @db.VarChar(64)
+  referenceId            String?           @map("reference_id") @db.VarChar(160)
+  idempotencyKey         String            @map("idempotency_key") @db.VarChar(160)
+  status                 ReservationStatus @default(active)
+  reservedTotalUnits     Int               @map("reserved_total_units")
+  reservedAllowanceUnits Int               @default(0) @map("reserved_allowance_units")
+  reservedPrepaidUnits   Int               @default(0) @map("reserved_prepaid_units")
+  settledTotalUnits      Int?              @map("settled_total_units")
+  settledAllowanceUnits  Int?              @map("settled_allowance_units")
+  settledPrepaidUnits    Int?              @map("settled_prepaid_units")
+  expiresAt              DateTime          @map("expires_at")
+  settledAt              DateTime?         @map("settled_at")
+  releasedAt             DateTime?         @map("released_at")
+  metadataJson           Json              @default("{}") @map("metadata_json")
+  createdAt              DateTime          @default(now()) @map("created_at")
+  updatedAt              DateTime          @updatedAt @map("updated_at")
+
+  user            User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace       Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  allowancePeriod AllowancePeriod? @relation(fields: [allowancePeriodId], references: [id], onDelete: SetNull)
+  creditAccount   CreditAccount?   @relation(fields: [creditAccountId], references: [id], onDelete: SetNull)
+  usageRecords    UsageRecord[]
+
+  @@unique([userId, idempotencyKey])
+  @@index([userId, workspaceId, status])
+  @@index([referenceType, referenceId, status])
+  @@index([status, expiresAt])
+  @@map("usage_reservations")
+}
+
+model UsageRecord {
+  id                    String            @id @default(uuid()) @db.Uuid
+  userId                String            @map("user_id") @db.Uuid
+  workspaceId           String            @map("workspace_id") @db.Uuid
+  allowancePeriodId     String?           @map("allowance_period_id") @db.Uuid
+  creditAccountId       String?           @map("credit_account_id") @db.Uuid
+  reservationId         String?           @map("reservation_id") @db.Uuid
+  conversationId        String?           @map("conversation_id") @db.Uuid
+  specialistTaskId      String?           @map("specialist_task_id") @db.Uuid
+  resourceType          UsageResourceType @map("resource_type")
+  quantity              BigInt
+  unit                  String            @db.VarChar(32)
+  billedUnits           Int               @map("billed_units")
+  allowanceUnitsUsed    Int               @default(0) @map("allowance_units_used")
+  prepaidUnitsUsed      Int               @default(0) @map("prepaid_units_used")
+  provider              String?           @db.VarChar(64)
+  model                 String?           @db.VarChar(120)
+  promptTokens          Int?              @map("prompt_tokens")
+  completionTokens      Int?              @map("completion_tokens")
+  totalTokens           Int?              @map("total_tokens")
+  costSource            UsageCostSource   @default(unpriced) @map("cost_source")
+  estimatedCostMicroUsd Int?              @map("estimated_cost_micro_usd")
+  actualCostMicroUsd    Int?              @map("actual_cost_micro_usd")
+  idempotencyKey        String?           @map("idempotency_key") @db.VarChar(180)
+  metadataJson          Json              @default("{}") @map("metadata_json")
+  createdAt             DateTime          @default(now()) @map("created_at")
+
+  user            User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace       Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  allowancePeriod AllowancePeriod?  @relation(fields: [allowancePeriodId], references: [id], onDelete: SetNull)
+  creditAccount   CreditAccount?    @relation(fields: [creditAccountId], references: [id], onDelete: SetNull)
+  reservation     UsageReservation? @relation(fields: [reservationId], references: [id], onDelete: SetNull)
+  conversation    Conversation?     @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+  specialistTask  SpecialistTask?   @relation(fields: [specialistTaskId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, idempotencyKey])
+  @@index([userId, workspaceId, createdAt])
+  @@index([userId, workspaceId, resourceType, createdAt])
+  @@index([specialistTaskId])
+  @@index([conversationId])
+  @@map("usage_records")
+}
+
+model PaymentTransaction {
+  id                    String         @id @default(uuid()) @db.Uuid
+  userId                String         @map("user_id") @db.Uuid
+  workspaceId           String         @map("workspace_id") @db.Uuid
+  purpose               PaymentPurpose
+  status                PaymentStatus  @default(initiated)
+  provider              String         @db.VarChar(40)
+  reference             String         @unique @db.VarChar(160)
+  providerTransactionId String?        @map("provider_transaction_id") @db.VarChar(160)
+  idempotencyKey        String?        @map("idempotency_key") @db.VarChar(160)
+  planId                String?        @map("plan_id") @db.Uuid
+  topUpPackageId        String?        @map("top_up_package_id") @db.Uuid
+  subscriptionId        String?        @map("subscription_id") @db.Uuid
+  creditAccountId       String?        @map("credit_account_id") @db.Uuid
+  amountMinor           Int            @map("amount_minor")
+  currency              String         @db.VarChar(8)
+  authorizationUrl      String?        @map("authorization_url") @db.VarChar(1000)
+  failureReason         String?        @map("failure_reason") @db.Text
+  verifiedAt            DateTime?      @map("verified_at")
+  completedAt           DateTime?      @map("completed_at")
+  metadataJson          Json           @default("{}") @map("metadata_json")
+  createdAt             DateTime       @default(now()) @map("created_at")
+  updatedAt             DateTime       @updatedAt @map("updated_at")
+
+  user          User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace     Workspace             @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  plan          BillingPlan?          @relation(fields: [planId], references: [id], onDelete: SetNull)
+  topUpPackage  TopUpPackage?         @relation(fields: [topUpPackageId], references: [id], onDelete: SetNull)
+  subscription  Subscription?         @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+  creditAccount CreditAccount?        @relation(fields: [creditAccountId], references: [id], onDelete: SetNull)
+  webhookEvents BillingWebhookEvent[]
+
+  @@unique([userId, idempotencyKey])
+  @@index([userId, workspaceId, createdAt])
+  @@index([provider, status])
+  @@map("payment_transactions")
+}
+
+model BillingWebhookEvent {
+  id                   String             @id @default(uuid()) @db.Uuid
+  provider             String             @db.VarChar(40)
+  providerEventId      String             @map("provider_event_id") @db.VarChar(180)
+  eventType            String             @map("event_type") @db.VarChar(120)
+  reference            String?            @db.VarChar(160)
+  paymentTransactionId String?            @map("payment_transaction_id") @db.Uuid
+  status               WebhookEventStatus @default(received)
+  payloadHash          String             @map("payload_hash") @db.VarChar(128)
+  payloadJson          Json               @map("payload_json")
+  errorMessage         String?            @map("error_message") @db.Text
+  processedAt          DateTime?          @map("processed_at")
+  createdAt            DateTime           @default(now()) @map("created_at")
+  updatedAt            DateTime           @updatedAt @map("updated_at")
+
+  paymentTransaction PaymentTransaction? @relation(fields: [paymentTransactionId], references: [id], onDelete: SetNull)
+
+  @@unique([provider, providerEventId])
+  @@index([provider, reference])
+  @@index([status, createdAt])
+  @@map("billing_webhook_events")
+}
+
+model ModelPricingRate {
+  id                       String    @id @default(uuid()) @db.Uuid
+  provider                 String    @db.VarChar(64)
+  model                    String    @db.VarChar(120)
+  costTier                 Int       @default(1) @map("cost_tier")
+  inputMicroUsdPer1kTokens Int       @map("input_micro_usd_per_1k_tokens")
+  outputMicroUsdPer1kTokens Int      @map("output_micro_usd_per_1k_tokens")
+  requestMicroUsd          Int       @default(0) @map("request_micro_usd")
+  isActive                 Boolean   @default(true) @map("is_active")
+  effectiveFrom            DateTime  @default(now()) @map("effective_from")
+  effectiveTo              DateTime? @map("effective_to")
+  createdAt                DateTime  @default(now()) @map("created_at")
+  updatedAt                DateTime  @updatedAt @map("updated_at")
+
+  @@unique([provider, model, effectiveFrom])
+  @@index([provider, model, isActive])
+  @@map("model_pricing_rates")
+}
+
 

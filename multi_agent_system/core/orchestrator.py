@@ -15,16 +15,17 @@ from multi_agent_system.agents import (
     ManagerAgent,
     ToolBinding,
 )
+from multi_agent_system.agents.base_agent import parse_model_policy
 from multi_agent_system.config.secrets import SecretManager
 from multi_agent_system.config.settings import SystemSettings
 from multi_agent_system.core.agent_factory import AgentFactory
 from multi_agent_system.core.agent_registry import AgentRegistry
 from multi_agent_system.core.ai_discovery import AIDiscoveryService
 from multi_agent_system.core.collaboration import CollaborationEngine
+from multi_agent_system.core.content_studio import ContentStudio
 from multi_agent_system.core.expert_teams import (
     ExpertTeamManager,
     ExpertTeamPackage,
-    validate_expert_team_package,
 )
 from multi_agent_system.core.model_gateway import ModelGateway
 from multi_agent_system.core.permissions import (
@@ -32,7 +33,6 @@ from multi_agent_system.core.permissions import (
     PermissionManager,
 )
 from multi_agent_system.core.scheduler import BackgroundScheduler
-from multi_agent_system.core.content_studio import ContentStudio
 from multi_agent_system.core.security_audit import SecurityAuditLogger
 from multi_agent_system.core.self_improvement import SelfImprovementEngine
 from multi_agent_system.core.specialist_teams import SpecialistTaskExecutor
@@ -46,8 +46,8 @@ from multi_agent_system.integrations.connectors import ConnectorManager
 from multi_agent_system.integrations.mcp_catalog import MCPCatalog
 from multi_agent_system.integrations.mcp_manager import MCPManager
 from multi_agent_system.integrations.web_research import WebResearchAdapter
-from multi_agent_system.memory.database import DatabaseManager
 from multi_agent_system.memory.cortex_memory import CortexMemoryEngine, slugify
+from multi_agent_system.memory.database import DatabaseManager
 from multi_agent_system.memory.memory_manager import SQLiteMemoryManager
 from multi_agent_system.providers.base import TokenUsage, ToolDefinition
 from multi_agent_system.skills.skill_manager import SkillManager
@@ -1794,6 +1794,12 @@ class Orchestrator:
             artifacts=ctx.artifacts,
             sources=ctx.sources,
             progress_callback=ctx.progress_callback,
+            channel=ctx.channel,
+            tool_audit_log=ctx.tool_audit_log,
+            max_cost_tier=ctx.max_cost_tier,
+            allowed_providers=ctx.allowed_providers,
+            max_token_budget=ctx.max_token_budget,
+            model_usage_events=ctx.model_usage_events,
         )
 
         try:
@@ -1833,6 +1839,8 @@ class Orchestrator:
                 success=False,
                 summary=msg,
                 error=msg,
+                model_usage_events=list(child_ctx.model_usage_events),
+                tool_audit_log=list(child_ctx.tool_audit_log),
             )
 
     async def execute_task(
@@ -1847,6 +1855,7 @@ class Orchestrator:
         workspace_id: str | None = None,
         user_twin_context: UserTwinContext | None = None,
         channel: str = "telegram",
+        model_policy: dict[str, Any] | None = None,
     ) -> tuple[TaskRecord, AgentExecutionResult]:
         """Create and run a tracked task routed by default through the Central Manager."""
         target = agent_name.lower().strip()
@@ -1854,10 +1863,20 @@ class Orchestrator:
         if worker is None:
             raise ValueError(f"Unknown or retired agent '{agent_name}'.")
 
+        max_cost_tier, allowed_providers, policy_max_token_budget = parse_model_policy(
+            model_policy
+        )
+        default_budget = int(self.settings.default_task_token_budget)
+        effective_token_budget = (
+            min(default_budget, policy_max_token_budget)
+            if policy_max_token_budget is not None
+            else None
+        )
+
         task = self.tasks.create_task(
             user_instruction=instruction,
             assigned_agent=target,
-            budget_limit=self.settings.default_task_token_budget,
+            budget_limit=effective_token_budget or default_budget,
         )
         self.tasks.update_status(task.task_id, TaskStatus.RUNNING)
         ctx = ExecutionContext(
@@ -1873,6 +1892,9 @@ class Orchestrator:
             agent_call_count=1,
             progress_callback=progress_callback,
             channel="web" if channel == "web" else "telegram",
+            max_cost_tier=max_cost_tier,
+            allowed_providers=allowed_providers,
+            max_token_budget=effective_token_budget,
         )
 
         coro = asyncio.wait_for(
@@ -1915,6 +1937,8 @@ class Orchestrator:
                 success=False,
                 summary="Task was cancelled.",
                 error="Cancelled",
+                model_usage_events=list(ctx.model_usage_events),
+                tool_audit_log=list(ctx.tool_audit_log),
             )
             return self.tasks.get_task(task.task_id) or task, cancelled_res
         except asyncio.TimeoutError:
@@ -1928,6 +1952,8 @@ class Orchestrator:
                     success=False,
                     summary=err,
                     error=err,
+                    model_usage_events=list(ctx.model_usage_events),
+                    tool_audit_log=list(ctx.tool_audit_log),
                 ),
             )
 

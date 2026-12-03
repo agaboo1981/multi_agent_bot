@@ -25,6 +25,26 @@ const envSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(4000),
   HOST: z.string().trim().min(1).default("0.0.0.0"),
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  BILLING_LIVE_PAYMENTS_ENABLED: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((v) => v === "true"),
+  DEFAULT_PAYMENT_PROVIDER: z.enum(["paystack", "flutterwave"]).default("paystack"),
+  PAYSTACK_SECRET_KEY: z
+    .string()
+    .trim()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : undefined)),
+  FLUTTERWAVE_SECRET_KEY: z
+    .string()
+    .trim()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : undefined)),
+  FLUTTERWAVE_WEBHOOK_HASH: z
+    .string()
+    .trim()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : undefined)),
 });
 
 export type AppEnv = z.infer<typeof envSchema>;

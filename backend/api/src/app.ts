@@ -14,6 +14,13 @@ import {
   type ClerkUserLookup,
 } from "./modules/auth/auth.guard.js";
 import { registerAuthRoutes } from "./modules/auth/auth.routes.js";
+import {
+  createBillingQueue,
+  type BillingMaintenanceJobData,
+} from "./modules/billing/billing.queue.js";
+import { registerBillingRoutes } from "./modules/billing/billing.routes.js";
+import type { PaymentProviderName } from "./modules/billing/payments/payment-provider.interface.js";
+import type { PaymentProviderRegistry } from "./modules/billing/payments/payments.service.js";
 import { registerConversationRoutes } from "./modules/conversations/conversations.routes.js";
 import { createInternalAuthGuard } from "./modules/internal/internal-auth.guard.js";
 import { registerInternalRoutes } from "./modules/internal/internal.routes.js";
@@ -48,6 +55,9 @@ export interface BuildAppOptions {
   memoryQueue?: Queue<ConversationMemoryJobData>;
   twinReplyQueue?: Queue<TwinReplyJobData>;
   specialistTaskQueue?: Queue<SpecialistTaskJobData>;
+  billingQueue?: Queue<BillingMaintenanceJobData>;
+  paymentProviders?: PaymentProviderRegistry;
+  defaultPaymentProvider?: PaymentProviderName;
   corsOrigins?: string[];
   clerkWebhookSigningSecret?: string;
   clerkWebhookVerifier?: WebhookVerifier;
@@ -142,10 +152,22 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     });
   }
 
+  const billingQueue =
+    options.billingQueue ??
+    (process.env.REDIS_URL ? createBillingQueue(process.env.REDIS_URL) : undefined);
+  if (billingQueue) {
+    app.addHook("onClose", async () => {
+      await billingQueue.close();
+    });
+  }
+
   app.get("/healthz", async () => {
     await prisma.$queryRaw`SELECT 1`;
     let redis: "ok" | "down" = "down";
-    const probeQueue = (twinReplyQueue ?? specialistTaskQueue ?? memoryQueue) as
+    const probeQueue = (twinReplyQueue ??
+      specialistTaskQueue ??
+      memoryQueue ??
+      billingQueue) as
       | { client?: Promise<unknown>; backend?: { client?: Promise<unknown> } }
       | undefined;
     const clientPromise = probeQueue?.backend?.client ?? probeQueue?.client;
@@ -187,6 +209,10 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   registerLearningRoutes(app, prisma, authenticate);
   registerConversationRoutes(app, prisma, authenticate, twinReplyQueue);
   registerTaskRoutes(app, prisma, authenticate, specialistTaskQueue);
+  registerBillingRoutes(app, prisma, authenticate, {
+    paymentProviders: options.paymentProviders,
+    defaultPaymentProvider: options.defaultPaymentProvider,
+  });
   registerInternalRoutes(app, prisma, authenticateInternal);
 
   return app;

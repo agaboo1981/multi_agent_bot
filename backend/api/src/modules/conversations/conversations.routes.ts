@@ -97,11 +97,24 @@ export function registerConversationRoutes(
         );
       }
 
-      await twinReplyQueue.add(
-        "twin-reply",
-        { assistantMessageId: result.assistantMessage.id },
-        { jobId: result.assistantMessage.id }
-      );
+      try {
+        await twinReplyQueue.add(
+          "twin-reply",
+          { assistantMessageId: result.assistantMessage.id },
+          { jobId: result.assistantMessage.id }
+        );
+      } catch {
+        await markAssistantMessageFailed(
+          prisma,
+          result.assistantMessage.id,
+          "queue_enqueue_failed"
+        );
+        throw new AppError(
+          503,
+          "ai_queue_unavailable",
+          "Failed enqueueing background reply job."
+        );
+      }
 
       return reply.code(202).send({
         userMessage: result.userMessage,
@@ -147,11 +160,20 @@ export function registerConversationRoutes(
       }
 
       const retryJobId = `${assistantMessage.id}_retry_${Date.now()}`;
-      await twinReplyQueue.add(
-        "twin-reply",
-        { assistantMessageId: assistantMessage.id },
-        { jobId: retryJobId }
-      );
+      try {
+        await twinReplyQueue.add(
+          "twin-reply",
+          { assistantMessageId: assistantMessage.id },
+          { jobId: retryJobId }
+        );
+      } catch {
+        await markAssistantMessageFailed(prisma, assistantMessage.id, "queue_enqueue_failed");
+        throw new AppError(
+          503,
+          "ai_queue_unavailable",
+          "Failed enqueueing background reply job."
+        );
+      }
 
       return reply.code(202).send({ assistantMessage });
     }

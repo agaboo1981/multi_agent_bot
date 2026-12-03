@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import logging
+import math
 import time
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Literal
@@ -26,10 +28,81 @@ from multi_agent_system.core.user_twin_context import (
 )
 from multi_agent_system.memory.cortex_memory import CortexMemoryEngine
 from multi_agent_system.memory.memory_manager import SQLiteMemoryManager
-from multi_agent_system.providers.base import LLMMessage, TokenUsage, ToolDefinition
+from multi_agent_system.providers.base import LLMMessage, LLMResponse, TokenUsage, ToolDefinition
 from multi_agent_system.skills.skill_manager import SkillManager
 
 logger = logging.getLogger(__name__)
+
+
+def _extract_reported_cost_usd(raw_metadata: dict[str, Any] | None) -> float | None:
+    """Extract an explicit finite non-negative provider-reported USD cost, never fabricating."""
+    if not isinstance(raw_metadata, dict):
+        return None
+    usage = raw_metadata.get("usage")
+    candidates: list[Any] = [
+        raw_metadata.get("cost_usd"),
+        raw_metadata.get("total_cost_usd"),
+        raw_metadata.get("cost"),
+    ]
+    if isinstance(usage, dict):
+        candidates.extend(
+            [
+                usage.get("cost"),
+                usage.get("total_cost"),
+                usage.get("cost_usd"),
+                usage.get("total_cost_usd"),
+            ]
+        )
+    for raw_val in candidates:
+        if raw_val is None or isinstance(raw_val, bool):
+            continue
+        if isinstance(raw_val, (int, float)):
+            val = float(raw_val)
+            if math.isfinite(val) and val >= 0.0:
+                return val
+            return None
+    return None
+
+
+def parse_model_policy(
+    raw_policy: Any,
+) -> tuple[int | None, frozenset[str] | None, int | None]:
+    """Parse camelCase or snake_case modelPolicy into (max_cost_tier, allowed_providers, max_token_budget)."""
+    if raw_policy is None:
+        return None, None, None
+    if hasattr(raw_policy, "model_dump"):
+        raw_policy = raw_policy.model_dump()
+    if not isinstance(raw_policy, dict):
+        return None, None, None
+
+    raw_tier = raw_policy.get("maxCostTier")
+    if raw_tier is None:
+        raw_tier = raw_policy.get("max_cost_tier")
+    max_cost_tier: int | None = None
+    if raw_tier is not None and not isinstance(raw_tier, bool):
+        max_cost_tier = int(raw_tier)
+
+    raw_allowed = raw_policy.get("allowedProviders")
+    if raw_allowed is None:
+        raw_allowed = raw_policy.get("allowed_providers")
+    allowed_providers: frozenset[str] | None = None
+    if isinstance(raw_allowed, (list, tuple, set, frozenset)):
+        cleaned = frozenset(
+            str(p).strip().lower() for p in raw_allowed if str(p).strip()
+        )
+        if cleaned:
+            allowed_providers = cleaned
+
+    raw_budget = raw_policy.get("maxTokenBudget")
+    if raw_budget is None:
+        raw_budget = raw_policy.get("max_token_budget")
+    max_token_budget: int | None = None
+    if raw_budget is not None and not isinstance(raw_budget, bool):
+        parsed_budget = int(raw_budget)
+        if parsed_budget > 0:
+            max_token_budget = parsed_budget
+
+    return max_cost_tier, allowed_providers, max_token_budget
 
 
 @dataclass
@@ -46,6 +119,8 @@ class AgentExecutionResult:
     token_usage: TokenUsage = field(default_factory=TokenUsage)
     fallback_notices: list[str] = field(default_factory=list)
     error: str | None = None
+    model_usage_events: list[dict[str, Any]] = field(default_factory=list)
+    tool_audit_log: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass
@@ -81,6 +156,10 @@ class ExecutionContext:
     pending_approval_request: dict[str, Any] | None = None
     delegation_registry: set[str] = field(default_factory=set)
     delegation_records: list[dict[str, Any]] = field(default_factory=list)
+    max_cost_tier: int | None = None
+    allowed_providers: frozenset[str] | None = None
+    max_token_budget: int | None = None
+    model_usage_events: list[dict[str, Any]] = field(default_factory=list)
 
 
 class BaseAgent:
@@ -222,6 +301,42 @@ class BaseAgent:
         messages.append(LLMMessage(role="user", content=instruction))
         return messages
 
+    async def _call_gateway_generate(self, **kwargs: Any) -> LLMResponse:
+        fn = self.gateway.generate_for_agent
+        try:
+            sig = inspect.signature(fn)
+            params = sig.parameters
+            accepts_var_kw = any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+            )
+            if not accepts_var_kw:
+                kwargs = {k: v for k, v in kwargs.items() if k in params}
+        except (TypeError, ValueError):
+            pass
+        return await fn(**kwargs)
+
+    def _record_model_usage_event(
+        self, ctx: ExecutionContext, response: LLMResponse
+    ) -> None:
+        usage = getattr(response, "usage", None)
+        prompt_tokens = int(getattr(usage, "prompt_tokens", 0) or 0)
+        completion_tokens = int(getattr(usage, "completion_tokens", 0) or 0)
+        total_tokens = int(getattr(usage, "total_tokens", 0) or 0)
+        ctx.model_usage_events.append(
+            {
+                "agent": self.name,
+                "provider": str(getattr(response, "provider", "") or ""),
+                "model": str(getattr(response, "model", "") or ""),
+                "promptTokens": prompt_tokens,
+                "completionTokens": completion_tokens,
+                "totalTokens": total_tokens,
+                "fallbackUsed": bool(getattr(response, "fallback_used", False)),
+                "reportedCostUsd": _extract_reported_cost_usd(
+                    getattr(response, "raw_metadata", None)
+                ),
+            }
+        )
+
     async def run(
         self,
         instruction: str,
@@ -236,6 +351,8 @@ class BaseAgent:
                 success=False,
                 summary="Task was cancelled before execution.",
                 error="Cancelled",
+                model_usage_events=list(ctx.model_usage_events),
+                tool_audit_log=list(ctx.tool_audit_log),
             )
 
         if (
@@ -256,6 +373,8 @@ class BaseAgent:
                     success=False,
                     summary=f"Failed loading authenticated User Twin context: {safe_err}",
                     error=safe_err,
+                    model_usage_events=list(ctx.model_usage_events),
+                    tool_audit_log=list(ctx.tool_audit_log),
                 )
 
         cfg = self.gateway.get_agent_config(self.name)
@@ -287,7 +406,7 @@ class BaseAgent:
         secret_vals = list(getattr(getattr(self.gateway, "secrets", None), "_protected_values", ()) or ())
 
         try:
-            for step_num in range(1, max_steps + 1):
+            for _step_num in range(1, max_steps + 1):
                 if self.tasks.is_cancelled(ctx.task_id):
                     raise asyncio.CancelledError(f"Task {ctx.task_id} cancelled.")
 
@@ -299,12 +418,15 @@ class BaseAgent:
                         messages[older_idx].content = old_txt[:1200] + "\n... [compacted]"
 
                 try:
-                    response = await self.gateway.generate_for_agent(
+                    response = await self._call_gateway_generate(
                         agent_name=self.name,
                         messages=messages,
                         system_prompt=system_prompt,
                         tools=tools or None,
                         task_id=ctx.task_id,
+                        budget_limit=ctx.max_token_budget,
+                        max_cost_tier=ctx.max_cost_tier,
+                        allowed_providers=ctx.allowed_providers,
                     )
                 except BudgetExceededError as bexc:
                     fallback_notices.append(f"Token budget cap reached ({bexc}); synthesizing collected work cleanly.")
@@ -317,18 +439,25 @@ class BaseAgent:
                             ),
                         )
                     )
-                    final_resp = await self.gateway.generate_for_agent(
+                    final_resp = await self._call_gateway_generate(
                         agent_name=self.name,
                         messages=messages,
                         system_prompt=system_prompt,
                         tools=None,
                         task_id=ctx.task_id,
+                        budget_limit=ctx.max_token_budget,
                         bypass_budget=True,
+                        max_cost_tier=ctx.max_cost_tier,
+                        allowed_providers=ctx.allowed_providers,
                     )
                     cumulative_usage = cumulative_usage + final_resp.usage
                     self.tasks.record_token_usage(
                         ctx.task_id, self.name, final_resp.usage.total_tokens
                     )
+                    self._record_model_usage_event(ctx, final_resp)
+                    if final_resp.fallback_used and final_resp.fallback_notice:
+                        if final_resp.fallback_notice not in fallback_notices:
+                            fallback_notices.append(final_resp.fallback_notice)
                     final_text = final_resp.content.strip()
                     break
 
@@ -336,6 +465,7 @@ class BaseAgent:
                 self.tasks.record_token_usage(
                     ctx.task_id, self.name, response.usage.total_tokens
                 )
+                self._record_model_usage_event(ctx, response)
                 if response.fallback_used and response.fallback_notice:
                     if response.fallback_notice not in fallback_notices:
                         fallback_notices.append(response.fallback_notice)
@@ -463,15 +593,25 @@ class BaseAgent:
                         ),
                     )
                 )
-                final_resp = await self.gateway.generate_for_agent(
+                final_resp = await self._call_gateway_generate(
                     agent_name=self.name,
                     messages=messages,
                     system_prompt=system_prompt,
                     tools=None,
                     task_id=ctx.task_id,
+                    budget_limit=ctx.max_token_budget,
                     bypass_budget=True,
+                    max_cost_tier=ctx.max_cost_tier,
+                    allowed_providers=ctx.allowed_providers,
                 )
                 cumulative_usage = cumulative_usage + final_resp.usage
+                self.tasks.record_token_usage(
+                    ctx.task_id, self.name, final_resp.usage.total_tokens
+                )
+                self._record_model_usage_event(ctx, final_resp)
+                if final_resp.fallback_used and final_resp.fallback_notice:
+                    if final_resp.fallback_notice not in fallback_notices:
+                        fallback_notices.append(final_resp.fallback_notice)
                 final_text = final_resp.content.strip()
 
             if record_conversation and final_text:
@@ -492,6 +632,8 @@ class BaseAgent:
                 artifacts=list(dict.fromkeys(ctx.artifacts)),
                 token_usage=cumulative_usage,
                 fallback_notices=fallback_notices,
+                model_usage_events=list(ctx.model_usage_events),
+                tool_audit_log=list(ctx.tool_audit_log),
             )
         except asyncio.CancelledError:
             if not self.tasks.is_cancelled(ctx.task_id):
@@ -504,6 +646,8 @@ class BaseAgent:
                 token_usage=cumulative_usage,
                 fallback_notices=fallback_notices,
                 error="Task cancelled by user.",
+                model_usage_events=list(ctx.model_usage_events),
+                tool_audit_log=list(ctx.tool_audit_log),
             )
         except Exception as exc:
             safe_err = self.gateway.secrets.redact(str(exc))
@@ -516,4 +660,6 @@ class BaseAgent:
                 token_usage=cumulative_usage,
                 fallback_notices=fallback_notices,
                 error=safe_err,
+                model_usage_events=list(ctx.model_usage_events),
+                tool_audit_log=list(ctx.tool_audit_log),
             )

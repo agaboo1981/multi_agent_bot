@@ -3,6 +3,12 @@ import { buildApp } from "./app.js";
 import { loadEnv } from "./config/env.js";
 import { getPrismaClient } from "./infrastructure/prisma.js";
 import {
+  createBillingQueue,
+  createBillingWorker,
+} from "./modules/billing/billing.queue.js";
+import { createFlutterwaveProvider } from "./modules/billing/payments/flutterwave.provider.js";
+import { createPaystackProvider } from "./modules/billing/payments/paystack.provider.js";
+import {
   createMemoryQueue,
   createMemoryWorker,
   defaultMemoryExtractor,
@@ -24,12 +30,28 @@ async function start(): Promise<void> {
   const memoryQueue = createMemoryQueue(env.REDIS_URL);
   const twinReplyQueue = createTwinReplyQueue(env.REDIS_URL);
   const specialistTaskQueue = createSpecialistTaskQueue(env.REDIS_URL);
+  const billingQueue = createBillingQueue(env.REDIS_URL);
+
+  const paymentProviders = {
+    paystack: createPaystackProvider({
+      secretKey: env.PAYSTACK_SECRET_KEY,
+      livePaymentsEnabled: env.BILLING_LIVE_PAYMENTS_ENABLED,
+    }),
+    flutterwave: createFlutterwaveProvider({
+      secretKey: env.FLUTTERWAVE_SECRET_KEY,
+      webhookHash: env.FLUTTERWAVE_WEBHOOK_HASH,
+      livePaymentsEnabled: env.BILLING_LIVE_PAYMENTS_ENABLED,
+    }),
+  };
 
   const app = await buildApp({
     prisma,
     memoryQueue,
     twinReplyQueue,
     specialistTaskQueue,
+    billingQueue,
+    paymentProviders,
+    defaultPaymentProvider: env.DEFAULT_PAYMENT_PROVIDER,
     corsOrigins: env.CORS_ORIGINS,
     internalServiceSecret: env.INTERNAL_SERVICE_SECRET,
     clerkWebhookSigningSecret: env.CLERK_WEBHOOK_SIGNING_SECRET,
@@ -52,8 +74,19 @@ async function start(): Promise<void> {
     aiClient,
     env.REDIS_URL
   );
+  const billingWorker = createBillingWorker(prisma, env.REDIS_URL);
+
+  await billingQueue.upsertJobScheduler(
+    "billing-maintenance-sweep",
+    { every: 5 * 60 * 1000 },
+    {
+      name: "full-maintenance-sweep",
+      data: { kind: "full_maintenance_sweep" },
+    }
+  );
 
   const shutdown = async () => {
+    await billingWorker.close();
     await specialistTaskWorker.close();
     await twinReplyWorker.close();
     await memoryWorker.close();

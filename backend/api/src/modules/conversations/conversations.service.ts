@@ -1,6 +1,13 @@
 import { Prisma, type Conversation, type Message, type PrismaClient } from "@prisma/client";
+import { randomUUID } from "node:crypto";
 import { AppError } from "../../shared/errors.js";
 import type { AuthContext } from "../auth/auth.guard.js";
+import { resolveUserEntitlements } from "../billing/entitlements.service.js";
+import {
+  DEFAULT_TWIN_MESSAGE_RESERVE_UNITS,
+  releaseUsageReservationByReference,
+  reserveUsageBudget,
+} from "../billing/usage.service.js";
 import type { ConversationDTO, MessageDTO } from "./conversations.schemas.js";
 
 function serializeMessage(msg: Message): MessageDTO {
@@ -147,7 +154,12 @@ export async function sendMessage(
   auth: AuthContext,
   conversationId: string,
   input: { content: string; clientMessageId: string }
-): Promise<{ userMessage: MessageDTO; assistantMessage: MessageDTO; created: boolean }> {
+): Promise<{
+  userMessage: MessageDTO;
+  assistantMessage: MessageDTO;
+  created: boolean;
+  reservationId?: string;
+}> {
   const conv = await getOwnedConversation(prisma, auth, conversationId);
 
   const existingUser = await prisma.message.findUnique({
@@ -175,6 +187,9 @@ export async function sendMessage(
       };
     }
   }
+
+  // Ensure billing catalog, account, and current allowance period exist before locking inside transaction
+  await resolveUserEntitlements(prisma, auth.userId, auth.workspaceId);
 
   try {
     const result = await prisma.$transaction(async (tx) => {
@@ -212,13 +227,28 @@ export async function sendMessage(
         },
       });
 
-      return { userMsg, assistantMsg };
+      const { reservation } = await reserveUsageBudget(tx, {
+        userId: auth.userId,
+        workspaceId: auth.workspaceId,
+        referenceType: "twin_message",
+        referenceId: assistantMsg.id,
+        idempotencyKey: `twin_msg_${assistantMsg.id}`,
+        estimatedUnits: DEFAULT_TWIN_MESSAGE_RESERVE_UNITS,
+        metadata: {
+          conversationId: conv.id,
+          userMessageId: userMsg.id,
+        },
+        now,
+      });
+
+      return { userMsg, assistantMsg, reservationId: reservation.id };
     });
 
     return {
       userMessage: serializeMessage(result.userMsg),
       assistantMessage: serializeMessage(result.assistantMsg),
       created: true,
+      reservationId: result.reservationId,
     };
   } catch (err) {
     if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
@@ -278,6 +308,13 @@ export async function markAssistantMessageFailed(
   messageId: string,
   errorCode: string
 ): Promise<void> {
+  await releaseUsageReservationByReference(
+    prisma,
+    "twin_message",
+    messageId,
+    errorCode
+  ).catch(() => false);
+
   await prisma.message.update({
     where: { id: messageId },
     data: {
@@ -311,14 +348,39 @@ export async function retryAssistantMessage(
     throw new AppError(409, "message_not_retryable", "Only failed assistant messages can be retried.");
   }
 
-  const updated = await prisma.message.update({
-    where: { id: msg.id },
-    data: {
-      status: "pending",
-      errorCode: null,
-      content: "",
-      completedAt: null,
-    },
+  await resolveUserEntitlements(prisma, auth.userId, auth.workspaceId);
+
+  const updated = await prisma.$transaction(async (tx) => {
+    await releaseUsageReservationByReference(
+      tx,
+      "twin_message",
+      msg.id,
+      "retry_superseded"
+    );
+
+    await reserveUsageBudget(tx, {
+      userId: auth.userId,
+      workspaceId: auth.workspaceId,
+      referenceType: "twin_message",
+      referenceId: msg.id,
+      idempotencyKey: `twin_msg_retry_${msg.id}_${randomUUID()}`,
+      estimatedUnits: DEFAULT_TWIN_MESSAGE_RESERVE_UNITS,
+      metadata: {
+        conversationId,
+        retry: true,
+      },
+    });
+
+    return tx.message.update({
+      where: { id: msg.id },
+      data: {
+        status: "pending",
+        errorCode: null,
+        content: "",
+        completedAt: null,
+      },
+    });
   });
+
   return serializeMessage(updated);
 }

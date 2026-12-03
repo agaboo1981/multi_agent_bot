@@ -3,6 +3,35 @@ import { signInternalRequest } from "../../shared/internal-signature.js";
 import type { SpecialistResultPayload } from "../tasks/tasks.schemas.js";
 import type { SpecialistTeamKey } from "../tasks/teams.catalog.js";
 
+export interface ModelPolicyPayload {
+  maxCostTier?: number;
+  allowedProviders?: string[];
+  maxTokenBudget?: number;
+}
+
+export interface AiEngineUsageModelCallPayload {
+  provider?: string;
+  model?: string;
+  promptTokens?: number;
+  completionTokens?: number;
+  totalTokens?: number;
+  reportedCostUsd?: number;
+}
+
+export interface AiEngineUsagePayload {
+  promptTokens?: number;
+  completionTokens?: number;
+  totalTokens?: number;
+  provider?: string;
+  model?: string;
+  aiRequests?: number;
+  specialistExecutions?: number;
+  billableToolCalls?: number;
+  durationMs?: number;
+  reportedCostUsd?: number;
+  modelCalls?: AiEngineUsageModelCallPayload[];
+}
+
 export type TwinRespondRequest = {
   userId: string;
   workspaceId: string;
@@ -10,11 +39,13 @@ export type TwinRespondRequest = {
   messageId: string;
   message: string;
   history: { role: "user" | "assistant"; content: string }[];
+  modelPolicy?: ModelPolicyPayload;
 };
 
 export type TwinRespondResponse = {
   content: string;
   engineTaskId?: string;
+  usage?: AiEngineUsagePayload;
 };
 
 export interface SpecialistTaskExecuteRequest {
@@ -52,6 +83,7 @@ export interface SpecialistTaskExecuteRequest {
   attempt: number;
   delegationDepth: number;
   timeoutMs: number;
+  modelPolicy?: ModelPolicyPayload;
 }
 
 export interface SpecialistToolEventPayload {
@@ -89,6 +121,7 @@ export interface SpecialistTaskExecuteResponse {
   approvalRequest?: SpecialistApprovalRequestPayload | null;
   toolEvents?: SpecialistToolEventPayload[];
   collaboration?: SpecialistCollaborationEventPayload[];
+  usage?: AiEngineUsagePayload;
   error?: {
     code: string;
     message: string;
@@ -193,6 +226,9 @@ export function createAiEngineClient(env: {
       return {
         content: body.content,
         engineTaskId: typeof body.engineTaskId === "string" ? body.engineTaskId : undefined,
+        ...(body.usage && typeof body.usage === "object"
+          ? { usage: body.usage as AiEngineUsagePayload }
+          : {}),
       };
     },
 
@@ -337,6 +373,9 @@ export function createAiEngineClient(env: {
           ? (body.toolEvents as SpecialistToolEventPayload[])
           : undefined,
         collaboration: normalizedCollaboration,
+        ...(body.usage && typeof body.usage === "object"
+          ? { usage: body.usage as AiEngineUsagePayload }
+          : {}),
         error:
           (body.error as SpecialistTaskExecuteResponse["error"] | undefined) ?? null,
       };

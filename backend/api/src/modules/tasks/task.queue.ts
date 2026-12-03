@@ -2,8 +2,15 @@ import type { ApprovalActionType, PrismaClient } from "@prisma/client";
 import { Queue, Worker, type ConnectionOptions } from "bullmq";
 import { ZodError } from "zod";
 import { redactJsonDetails, redactSensitiveText } from "../../shared/secret-guard.js";
+import { resolveUserEntitlements } from "../billing/entitlements.service.js";
+import {
+  findActiveReservationByReference,
+  releaseUsageReservation,
+  settleUsageReservation,
+} from "../billing/usage.service.js";
 import {
   AiEngineError,
+  type AiEngineUsagePayload,
   type SpecialistAiEngineClient,
   type SpecialistCollaborationEventPayload,
   type SpecialistTaskExecuteRequest,
@@ -18,13 +25,15 @@ export const SPECIALIST_TASK_QUEUE_NAME = "specialist-tasks";
 export interface SpecialistTaskJobData {
   taskId: string;
   approvedActionTypes: ApprovalActionType[];
+  reservationId?: string;
 }
 
 class SpecialistFailureError extends Error {
   constructor(
     public readonly code: string,
     message: string,
-    public readonly retryable: boolean
+    public readonly retryable: boolean,
+    public readonly usage?: AiEngineUsagePayload
   ) {
     super(message);
     this.name = "SpecialistFailureError";
@@ -147,11 +156,31 @@ export async function processSpecialistTask(
   const isFinalAttempt = options.isFinalAttempt ?? true;
   const claimStartedAt = new Date();
 
+  const activeReservation = data.reservationId
+    ? await prisma.usageReservation.findUnique({ where: { id: data.reservationId } })
+    : await findActiveReservationByReference(prisma, "specialist_task", data.taskId);
+
+  async function releaseIfActive(reason: string): Promise<void> {
+    if (activeReservation && activeReservation.status === "active") {
+      await releaseUsageReservation(prisma, activeReservation.id, reason).catch(
+        () => undefined
+      );
+    }
+  }
+
   const preClaim = await prisma.specialistTask.findUnique({
     where: { id: data.taskId },
     select: { status: true },
   });
   if (!preClaim || (preClaim.status !== "queued" && preClaim.status !== "assigned")) {
+    if (
+      preClaim &&
+      (preClaim.status === "cancelled" ||
+        preClaim.status === "completed" ||
+        preClaim.status === "failed")
+    ) {
+      await releaseIfActive(`task_already_${preClaim.status}`);
+    }
     return "skipped";
   }
 
@@ -175,6 +204,7 @@ export async function processSpecialistTask(
     where: { id: data.taskId },
   });
   if (!task || task.status === "cancelled") {
+    await releaseIfActive("task_cancelled");
     return "skipped";
   }
 
@@ -222,6 +252,7 @@ export async function processSpecialistTask(
         detailsJson: { errorCode: "max_attempts_exceeded" },
       },
     });
+    await releaseIfActive("max_attempts_exceeded");
     return "failed";
   }
 
@@ -239,7 +270,7 @@ export async function processSpecialistTask(
     : [];
   const notes = typeof contextRefs.notes === "string" ? contextRefs.notes : null;
 
-  const [rawMemories, recentMessagesDesc, approvedRows] = await Promise.all([
+  const [rawMemories, recentMessagesDesc, approvedRows, entitlements] = await Promise.all([
     memoryIds.length > 0
       ? prisma.memoryItem.findMany({
           where: {
@@ -277,6 +308,7 @@ export async function processSpecialistTask(
       },
       select: { actionType: true },
     }),
+    resolveUserEntitlements(prisma, task.userId, task.workspaceId),
   ]);
 
   const safeMemories = rawMemories.filter(
@@ -345,6 +377,9 @@ export async function processSpecialistTask(
       return "waiting_for_approval" as const;
     });
 
+    if (outcome === "skipped") {
+      await releaseIfActive("task_skipped");
+    }
     return outcome;
   }
 
@@ -386,6 +421,11 @@ export async function processSpecialistTask(
     attempt: task.attempts,
     delegationDepth: task.delegationDepth,
     timeoutMs: task.timeoutMs,
+    modelPolicy: {
+      maxCostTier: entitlements.modelPolicy.maxCostTier,
+      allowedProviders: entitlements.modelPolicy.allowedProviders,
+      maxTokenBudget: team.limits.maxTokenBudget,
+    },
   };
 
   try {
@@ -396,6 +436,7 @@ export async function processSpecialistTask(
       select: { status: true },
     });
     if (!latestBeforeWrite || latestBeforeWrite.status === "cancelled") {
+      await releaseIfActive("task_cancelled_in_flight");
       return "skipped";
     }
 
@@ -411,7 +452,8 @@ export async function processSpecialistTask(
         throw new SpecialistFailureError(
           "invalid_approval_request",
           "AI engine returned waiting_for_approval without approvalRequest details.",
-          false
+          false,
+          engineRes.usage
         );
       }
 
@@ -476,6 +518,9 @@ export async function processSpecialistTask(
         return "waiting_for_approval" as const;
       });
 
+      if (outcome === "skipped") {
+        await releaseIfActive("task_skipped");
+      }
       return outcome;
     }
 
@@ -486,7 +531,8 @@ export async function processSpecialistTask(
       throw new SpecialistFailureError(
         engineRes.error?.code || "ai_engine_error",
         engineRes.error?.message || "Specialist task execution failed.",
-        Boolean(engineRes.error?.retryable)
+        Boolean(engineRes.error?.retryable),
+        engineRes.usage
       );
     }
 
@@ -570,9 +616,30 @@ export async function processSpecialistTask(
         },
       });
 
+      if (activeReservation && activeReservation.status === "active") {
+        await settleUsageReservation(tx, {
+          reservationId: activeReservation.id,
+          usage: {
+            ...(engineRes.usage ?? {}),
+            specialistExecutions: engineRes.usage?.specialistExecutions ?? 1,
+            durationMs: engineRes.usage?.durationMs ?? durationMs,
+            billableToolCalls:
+              engineRes.usage?.billableToolCalls ??
+              (engineRes.toolEvents?.length ?? 0),
+          },
+          specialistTaskId: task.id,
+          conversationId: task.conversationId,
+          incrementTasksUsed: true,
+          now: completedAt,
+        });
+      }
+
       return "completed" as const;
     });
 
+    if (outcome === "skipped") {
+      await releaseIfActive("task_skipped");
+    }
     return outcome;
   } catch (err) {
     const freshAfterError = await prisma.specialistTask.findUnique({
@@ -580,17 +647,20 @@ export async function processSpecialistTask(
       select: { status: true },
     });
     if (!freshAfterError || freshAfterError.status === "cancelled") {
+      await releaseIfActive("task_cancelled");
       return "skipped";
     }
 
     let code = "specialist_execution_error";
     let rawMessage = "Specialist task failed.";
     let retryable = false;
+    let partialUsage: AiEngineUsagePayload | undefined;
 
     if (err instanceof SpecialistFailureError) {
       code = err.code;
       rawMessage = err.message;
       retryable = err.retryable;
+      partialUsage = err.usage;
     } else if (err instanceof AiEngineError) {
       code = err.code;
       rawMessage = err.message;
@@ -616,6 +686,7 @@ export async function processSpecialistTask(
         },
       });
       if (updated.count === 0) {
+        await releaseIfActive("task_skipped");
         return "skipped";
       }
 
@@ -655,6 +726,7 @@ export async function processSpecialistTask(
       },
     });
     if (failedUpdate.count === 0) {
+      await releaseIfActive("task_skipped");
       return "skipped";
     }
 
@@ -675,6 +747,24 @@ export async function processSpecialistTask(
         }) as object,
       },
     });
+
+    if (activeReservation && activeReservation.status === "active") {
+      if (partialUsage) {
+        await settleUsageReservation(prisma, {
+          reservationId: activeReservation.id,
+          usage: {
+            ...partialUsage,
+            durationMs: partialUsage.durationMs ?? durationMs,
+          },
+          specialistTaskId: task.id,
+          conversationId: task.conversationId,
+          incrementTasksUsed: false,
+          now: completedAt,
+        });
+      } else {
+        await releaseIfActive(safeCode);
+      }
+    }
 
     return "failed";
   }
