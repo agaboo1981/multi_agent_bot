@@ -6,10 +6,13 @@ import asyncio
 import json
 import logging
 from dataclasses import dataclass, field
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable, Literal
 
 from multi_agent_system.core.model_gateway import BudgetExceededError, ModelGateway
-from multi_agent_system.core.permissions import PermissionManager
+from multi_agent_system.core.permissions import (
+    PermissionManager,
+    is_tool_allowed_for_channel,
+)
 from multi_agent_system.core.task_manager import TaskManager
 from multi_agent_system.core.user_twin_context import (
     TwinContextError,
@@ -65,6 +68,7 @@ class ExecutionContext:
     artifacts: list[str] = field(default_factory=list)
     sources: list[str] = field(default_factory=list)
     progress_callback: Callable[[str], Awaitable[None]] | None = None
+    channel: Literal["telegram", "web"] = "telegram"
 
 
 class BaseAgent:
@@ -96,10 +100,12 @@ class BaseAgent:
         self.cortex = cortex_memory
         self.twin_context_client = twin_context_client
 
-    def get_tool_definitions(self) -> list[ToolDefinition]:
-        """Return only the tools explicitly permitted for this agent."""
+    def get_tool_definitions(self, channel: str = "telegram") -> list[ToolDefinition]:
+        """Return only the tools explicitly permitted for this agent and channel."""
         defs: list[ToolDefinition] = []
         for tool_name in sorted(self.permitted_tool_names):
+            if not is_tool_allowed_for_channel(tool_name, channel):
+                continue
             binding = self.tool_registry.get(tool_name)
             if binding is not None:
                 defs.append(binding.definition)
@@ -242,7 +248,7 @@ class BaseAgent:
             user_twin_context=ctx.user_twin_context,
         )
         messages = self._prepare_history(ctx.session_id, instruction)
-        tools = self.get_tool_definitions()
+        tools = self.get_tool_definitions(channel=ctx.channel)
 
         if record_conversation:
             self.memory.append_conversation(
@@ -339,7 +345,11 @@ class BaseAgent:
                             f"{self.name.upper()} running {tc.name}"
                         )
 
-                    if tc.name not in self.permitted_tool_names:
+                    if not is_tool_allowed_for_channel(tc.name, ctx.channel):
+                        tool_output = (
+                            f"ERROR: Tool '{tc.name}' is not permitted on channel '{ctx.channel}'."
+                        )
+                    elif tc.name not in self.permitted_tool_names:
                         tool_output = (
                             f"ERROR: Tool '{tc.name}' is not permitted for agent '{self.name}'."
                         )

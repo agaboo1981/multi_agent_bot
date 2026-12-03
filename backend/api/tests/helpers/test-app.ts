@@ -56,6 +56,8 @@ export function createTestPrisma(): PrismaClient {
 export async function resetDatabase(prisma: PrismaClient): Promise<void> {
   await prisma.$executeRawUnsafe(`
     TRUNCATE TABLE
+      messages,
+      conversations,
       memory_events,
       memory_items,
       profile_facts,

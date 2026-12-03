@@ -4,13 +4,17 @@ import type { PrismaClient } from "@prisma/client";
 import type { Queue } from "bullmq";
 import Fastify, { type FastifyInstance } from "fastify";
 import { ZodError } from "zod";
+import { parseCorsOrigins } from "./config/env.js";
 import { getPrismaClient } from "./infrastructure/prisma.js";
 import {
   createAuthGuard,
   defaultClerkAuthResolver,
+  defaultClerkUserLookup,
   type ClerkAuthResolver,
+  type ClerkUserLookup,
 } from "./modules/auth/auth.guard.js";
 import { registerAuthRoutes } from "./modules/auth/auth.routes.js";
+import { registerConversationRoutes } from "./modules/conversations/conversations.routes.js";
 import { createInternalAuthGuard } from "./modules/internal/internal-auth.guard.js";
 import { registerInternalRoutes } from "./modules/internal/internal.routes.js";
 import { registerLearningRoutes } from "./modules/learning/learning.routes.js";
@@ -21,20 +25,49 @@ import {
 import { registerMemoryRoutes } from "./modules/memory/memory.routes.js";
 import { registerOnboardingRoutes } from "./modules/onboarding/onboarding.routes.js";
 import { registerProfileRoutes } from "./modules/profile/profile.routes.js";
+import {
+  createTwinReplyQueue,
+  type TwinReplyJobData,
+} from "./modules/twin/twin.queue.js";
+import {
+  registerClerkWebhookRoutes,
+  type WebhookVerifier,
+} from "./modules/webhooks/clerk.webhook.js";
 import { AppError } from "./shared/errors.js";
 
 export interface BuildAppOptions {
   prisma?: PrismaClient;
   clerkAuthResolver?: ClerkAuthResolver;
+  clerkUserLookup?: ClerkUserLookup;
   internalServiceSecret?: string;
   memoryQueue?: Queue<ConversationMemoryJobData>;
+  twinReplyQueue?: Queue<TwinReplyJobData>;
+  corsOrigins?: string[];
+  clerkWebhookSigningSecret?: string;
+  clerkWebhookVerifier?: WebhookVerifier;
 }
 
 export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyInstance> {
   const prisma = options.prisma ?? getPrismaClient();
   const app = Fastify({ logger: false });
 
-  await app.register(cors, { origin: true });
+  const allowedOrigins = options.corsOrigins ?? parseCorsOrigins(process.env.CORS_ORIGINS);
+  await app.register(cors, {
+    origin: (origin, cb) => {
+      if (!origin) {
+        cb(null, false);
+        return;
+      }
+      if (allowedOrigins.includes(origin)) {
+        cb(null, origin);
+        return;
+      }
+      cb(null, false);
+    },
+    credentials: false,
+    allowedHeaders: ["authorization", "content-type", "x-workspace-id"],
+    methods: ["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
+  });
 
   if (!options.clerkAuthResolver) {
     const publishableKey = process.env.CLERK_PUBLISHABLE_KEY;
@@ -74,19 +107,6 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     });
   });
 
-  app.get("/healthz", async () => {
-    await prisma.$queryRaw`SELECT 1`;
-    return { status: "ok" };
-  });
-
-  const authenticate = createAuthGuard(
-    prisma,
-    options.clerkAuthResolver ?? defaultClerkAuthResolver
-  );
-  const authenticateInternal = createInternalAuthGuard(
-    options.internalServiceSecret ?? process.env.INTERNAL_SERVICE_SECRET
-  );
-
   const memoryQueue =
     options.memoryQueue ??
     (process.env.REDIS_URL ? createMemoryQueue(process.env.REDIS_URL) : undefined);
@@ -96,11 +116,59 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     });
   }
 
+  const twinReplyQueue =
+    options.twinReplyQueue ??
+    (process.env.REDIS_URL ? createTwinReplyQueue(process.env.REDIS_URL) : undefined);
+  if (twinReplyQueue) {
+    app.addHook("onClose", async () => {
+      await twinReplyQueue.close();
+    });
+  }
+
+  app.get("/healthz", async () => {
+    await prisma.$queryRaw`SELECT 1`;
+    let redis: "ok" | "down" = "down";
+    const probeQueue = (twinReplyQueue ?? memoryQueue) as
+      | { client?: Promise<unknown>; backend?: { client?: Promise<unknown> } }
+      | undefined;
+    const clientPromise = probeQueue?.backend?.client ?? probeQueue?.client;
+    if (clientPromise) {
+      try {
+        const client = (await clientPromise) as { ping?: () => Promise<string> };
+        if (client && typeof client.ping === "function") {
+          const pong = await client.ping();
+          if (pong === "PONG") redis = "ok";
+        }
+      } catch {
+        redis = "down";
+      }
+    }
+    return { status: "ok", db: "ok", redis };
+  });
+
+  const userLookup =
+    options.clerkUserLookup ??
+    (options.clerkAuthResolver ? undefined : defaultClerkUserLookup);
+
+  const authenticate = createAuthGuard(
+    prisma,
+    options.clerkAuthResolver ?? defaultClerkAuthResolver,
+    userLookup
+  );
+  const authenticateInternal = createInternalAuthGuard(
+    options.internalServiceSecret ?? process.env.INTERNAL_SERVICE_SECRET
+  );
+
+  registerClerkWebhookRoutes(app, prisma, {
+    signingSecret: options.clerkWebhookSigningSecret,
+    verifier: options.clerkWebhookVerifier,
+  });
   registerAuthRoutes(app, prisma, authenticate);
   registerOnboardingRoutes(app, prisma, authenticate);
   registerProfileRoutes(app, prisma, authenticate);
   registerMemoryRoutes(app, prisma, authenticate, memoryQueue);
   registerLearningRoutes(app, prisma, authenticate);
+  registerConversationRoutes(app, prisma, authenticate, twinReplyQueue);
   registerInternalRoutes(app, prisma, authenticateInternal);
 
   return app;

@@ -1,47 +1,159 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
-import { getSession, signOut as clearSignIn, type MockSession } from "@/lib/api/session";
+import { useAuth, useClerk } from "@clerk/nextjs";
+import { usePathname, useRouter } from "next/navigation";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
+import type { TokenGetter } from "@/lib/api/client";
+import { api, ApiError, type AuthMeResponse } from "@/lib/api/milestone";
+
+export type AppSession = AuthMeResponse;
 
 type SessionContextValue = {
-  session: MockSession | null;
+  session: AppSession | null;
   loading: boolean;
-  signOut: () => void;
+  error: ApiError | null;
+  getToken: TokenGetter;
+  signOut: () => Promise<void>;
+  refresh: () => Promise<void>;
 };
+
+const noopToken: TokenGetter = async () => null;
 
 const SessionContext = createContext<SessionContextValue>({
   session: null,
   loading: true,
-  signOut: () => {},
+  error: null,
+  getToken: noopToken,
+  signOut: async () => {},
+  refresh: async () => {},
 });
 
 export function SessionProvider({ children }: { children: React.ReactNode }) {
+  const { isLoaded, isSignedIn, getToken: clerkGetToken } = useAuth();
+  const { signOut: clerkSignOut } = useClerk();
   const router = useRouter();
-  const [state, setState] = useState<{ session: MockSession | null; loading: boolean }>({
-    session: null,
-    loading: true,
-  });
+  const pathname = usePathname();
+
+  const [session, setSession] = useState<AppSession | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<ApiError | null>(null);
+
+  const getToken: TokenGetter = useCallback(
+    async (options) => {
+      if (!isLoaded) return null;
+      return clerkGetToken(options);
+    },
+    [isLoaded, clerkGetToken]
+  );
+
+  const signOut = useCallback(async () => {
+    setSession(null);
+    await clerkSignOut({ redirectUrl: "/sign-in" });
+  }, [clerkSignOut]);
+
+  const refresh = useCallback(async () => {
+    if (!isLoaded) return;
+    if (!isSignedIn) {
+      setSession(null);
+      setError(null);
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      const me = await api.getMe(getToken);
+      setSession(me);
+    } catch (err) {
+      const apiErr =
+        err instanceof ApiError
+          ? err
+          : new ApiError(500, "session_error", "Unable to load your workspace session.");
+      setError(apiErr);
+      setSession(null);
+    } finally {
+      setLoading(false);
+    }
+  }, [isLoaded, isSignedIn, getToken]);
 
   useEffect(() => {
-    const onChange = () => setState({ session: getSession(), loading: false });
-    const id = window.setTimeout(onChange, 0);
-    window.addEventListener("noa:session", onChange);
+    if (!isLoaded) return;
+    let cancelled = false;
+
+    if (!isSignedIn) {
+      queueMicrotask(() => {
+        if (cancelled) return;
+        setSession(null);
+        setError(null);
+        setLoading(false);
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    api
+      .getMe(getToken)
+      .then((me) => {
+        if (cancelled) return;
+        setSession(me);
+        setError(null);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        const apiErr =
+          err instanceof ApiError
+            ? err
+            : new ApiError(500, "session_error", "Unable to load your workspace session.");
+        setError(apiErr);
+        setSession(null);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
     return () => {
-      window.clearTimeout(id);
-      window.removeEventListener("noa:session", onChange);
+      cancelled = true;
     };
-  }, []);
+  }, [isLoaded, isSignedIn, getToken]);
 
-  const signOut = useCallback(() => {
-    clearSignIn();
-    setState({ session: null, loading: false });
-    router.replace("/sign-in");
-  }, [router]);
+  useEffect(() => {
+    const onUnauthorized = () => {
+      const redirectUrl =
+        typeof window !== "undefined"
+          ? `${window.location.pathname}${window.location.search}`
+          : pathname || "/app";
+      setSession(null);
+      void clerkSignOut({
+        redirectUrl: `/sign-in?redirect_url=${encodeURIComponent(redirectUrl)}`,
+      }).catch(() => {
+        router.replace(`/sign-in?redirect_url=${encodeURIComponent(redirectUrl)}`);
+      });
+    };
 
-  const value = useMemo(
-    () => ({ session: state.session, loading: state.loading, signOut }),
-    [state, signOut]
+    window.addEventListener("noa:unauthorized", onUnauthorized);
+    return () => {
+      window.removeEventListener("noa:unauthorized", onUnauthorized);
+    };
+  }, [clerkSignOut, pathname, router]);
+
+  const value = useMemo<SessionContextValue>(
+    () => ({
+      session,
+      loading,
+      error,
+      getToken,
+      signOut,
+      refresh,
+    }),
+    [session, loading, error, getToken, signOut, refresh]
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

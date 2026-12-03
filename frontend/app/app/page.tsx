@@ -35,19 +35,19 @@ function statusSentence(state: OnboardingState | null): string {
 }
 
 export default function AppHomePage() {
-  const { session } = useSession();
+  const { session, getToken } = useSession();
   const [state, setState] = useState<OnboardingState | null>(null);
   const [domains, setDomains] = useState<ProfileDomains | null>(null);
 
   useEffect(() => {
     if (!session) return;
     let cancelled = false;
-    api.getOnboardingState(session).then((s) => !cancelled && setState(s));
-    api.getProfile(session).then((p) => !cancelled && setDomains(p.domains));
+    api.getOnboardingState(getToken, session.workspace.id).then((s) => !cancelled && setState(s)).catch(() => {});
+    api.getProfile(getToken, undefined, session.workspace.id).then((p) => !cancelled && setDomains(p.domains)).catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [session]);
+  }, [session, getToken]);
 
   const status = state?.progress.onboardingStatus ?? "not_started";
   const finished = status === "completed";
@@ -64,12 +64,12 @@ export default function AppHomePage() {
   const lead = !session
     ? ""
     : status === "not_started"
-      ? `Welcome back, ${session.displayName}. Your Twin has not been introduced yet — ten short questions change that.`
+      ? `Welcome back, ${session.user.displayName}. Your Twin has not been introduced yet — ten short questions change that.`
       : finished
-        ? `Welcome back, ${session.displayName}. Your Twin is built: ${spelled(
+        ? `Welcome back, ${session.user.displayName}. Your Twin is built: ${spelled(
             state?.progress.answeredCount ?? 0
           )} answers, filed by what they mean.`
-        : `Welcome back, ${session.displayName}. Your Twin has ${
+        : `Welcome back, ${session.user.displayName}. Your Twin has ${
             state?.progress.answeredCount ?? 0
           } of ${TOTAL_QUESTIONS} answers so far. The rest takes four minutes.`;
 
@@ -101,8 +101,8 @@ export default function AppHomePage() {
           </div>
 
           <Button asChild size="lg" className="shrink-0 px-6 text-base">
-            <Link href={finished ? "/app/twin" : "/app/onboarding"}>
-              {finished ? "See what your Twin knows" : status === "in_progress" ? "Resume onboarding" : "Start onboarding"}
+            <Link href={finished ? "/app/twin/chat" : "/app/onboarding"}>
+              {finished ? "Talk to your Twin" : status === "in_progress" ? "Resume onboarding" : "Start onboarding"}
               <ArrowRight className="size-4" aria-hidden="true" />
             </Link>
           </Button>
@@ -116,9 +116,9 @@ export default function AppHomePage() {
             <span className="font-mono text-[0.7rem] uppercase tracking-wider text-aurora-sage">Account</span>
             <UserCheck className="size-4 text-subtle-foreground" aria-hidden="true" />
           </div>
-          <p className="mt-3 text-[0.95rem] font-medium text-foreground">{session?.displayName}</p>
+          <p className="mt-3 text-[0.95rem] font-medium text-foreground">{session?.user.displayName}</p>
           <p className="mt-1 text-[0.875rem] leading-6 text-muted-foreground">
-            {session?.email}. Signed in as {session?.role} on this device.
+            {session?.user.email ?? "Signed in"}. Role: {session?.role}.
           </p>
         </div>
 
@@ -144,7 +144,9 @@ export default function AppHomePage() {
             <span className="font-mono text-[0.7rem] uppercase tracking-wider text-aurora-sage">Workspace</span>
             <FolderKanban className="size-4 text-subtle-foreground" aria-hidden="true" />
           </div>
-          <p className="mt-3 text-[0.95rem] font-medium text-foreground">{session?.workspace.name}</p>
+          <p className="mt-3 text-[0.95rem] font-medium text-foreground">
+            {session?.workspace.name ?? "Personal Workspace"}
+          </p>
           <p className="mt-1 text-[0.875rem] leading-6 text-muted-foreground">
             Everything your Twin learns is filed cleanly inside this workspace.
           </p>
@@ -156,13 +158,20 @@ export default function AppHomePage() {
             <CheckCircle2 className="size-4 text-subtle-foreground" aria-hidden="true" />
           </div>
           <p className="mt-3 text-[0.95rem] font-medium text-foreground">
-            {finished ? "Review Twin Memory" : "Complete Onboarding"}
+            {finished ? "Talk to your Twin" : "Complete Onboarding"}
           </p>
           <p className="mt-1 text-[0.875rem] leading-6 text-muted-foreground">
             {finished
-              ? "Read what your Twin knows, or add to it whenever something changes."
+              ? "Start a conversation with your Twin or review what it remembers."
               : "Answer the questions one at a time. Each answer is filed the moment you send it."}
           </p>
+          <Link
+            href={finished ? "/app/twin/chat" : "/app/onboarding"}
+            className="mt-3 inline-flex min-h-9 items-center gap-1.5 text-sm font-medium text-aurora-sage underline underline-offset-4 hover:text-foreground"
+          >
+            {finished ? "Open Twin Chat" : "Continue"}
+            <ArrowRight className="size-3.5" aria-hidden="true" />
+          </Link>
         </div>
       </section>
 
@@ -221,7 +230,6 @@ export default function AppHomePage() {
           </div>
 
           <div className="flex flex-col items-stretch gap-4 md:col-span-9 md:flex-row md:items-end">
-            {/* Frame 1: Question Control */}
             <div data-ui className="w-full rounded-2xl border border-border bg-surface-2 p-5 md:w-[38%]">
               <p className="text-[0.9375rem] font-medium leading-snug text-foreground">{specQuestion.prompt}</p>
               <div className="mt-3 flex flex-wrap gap-2">
@@ -241,7 +249,6 @@ export default function AppHomePage() {
               <p className="mt-4 text-[0.8125rem] text-subtle-foreground">{specQuestion.description}</p>
             </div>
 
-            {/* Frame 2: Lifted Filing Slip */}
             <div
               data-ui
               className="w-full rounded-2xl border border-aurora-sage/30 bg-surface-brand p-5 text-white md:min-h-[30vh] md:w-[34%]"
@@ -257,7 +264,6 @@ export default function AppHomePage() {
               </p>
             </div>
 
-            {/* Frame 3: Progress */}
             <div data-ui className="w-full rounded-2xl border border-border bg-surface-2 p-5 md:w-[28%]">
               <p className="font-mono text-[0.75rem] text-aurora-sage">
                 {state ? `${state.progress.answeredCount} / ${TOTAL_QUESTIONS} ANSWERED` : `0 / ${TOTAL_QUESTIONS} ANSWERED`}

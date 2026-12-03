@@ -1,5 +1,6 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { buildCanonical } from "../../shared/internal-signature.js";
 
 const MAX_TIMESTAMP_SKEW_SECONDS = 60;
 
@@ -44,7 +45,7 @@ export function createInternalAuthGuard(secret: string | undefined) {
       return;
     }
 
-    const canonical = `${timestamp}.${request.method.toUpperCase()}.${request.url}`;
+    const canonical = buildCanonical(timestamp, request.method, request.url);
     const expectedHex = createHmac("sha256", secret).update(canonical).digest("hex");
     const expectedBuf = Buffer.from(expectedHex, "hex");
     const providedHex = rawSignature.trim().toLowerCase();

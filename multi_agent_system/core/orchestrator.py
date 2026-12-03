@@ -1703,6 +1703,7 @@ class Orchestrator:
         twin_user_id: str | None = None,
         workspace_id: str | None = None,
         user_twin_context: UserTwinContext | None = None,
+        channel: str = "telegram",
     ) -> tuple[TaskRecord, AgentExecutionResult]:
         """Create and run a tracked task routed by default through the Central Manager."""
         target = agent_name.lower().strip()
@@ -1728,6 +1729,7 @@ class Orchestrator:
             call_stack=[target],
             agent_call_count=1,
             progress_callback=progress_callback,
+            channel="web" if channel == "web" else "telegram",
         )
 
         coro = asyncio.wait_for(

@@ -157,6 +157,39 @@ async def run_bot_forever(base_data_dir: Path | str | None = None) -> None:
         await shutdown_system(runtime)
 
 
+async def run_internal_api(
+    base_data_dir: Path | str | None = None,
+    host: str | None = None,
+    port: int | None = None,
+) -> None:
+    """Start the HMAC-authenticated FastAPI internal server without Telegram."""
+    import os
+    import uvicorn
+    from multi_agent_system.integrations.internal_api import create_internal_app
+
+    secret = (os.environ.get("INTERNAL_SERVICE_SECRET") or "").strip()
+    if len(secret) < 32:
+        raise RuntimeError(
+            "INTERNAL_SERVICE_SECRET (at least 32 characters) is required for --mode internal-api."
+        )
+
+    bind_host = (host or os.environ.get("AI_ENGINE_HOST") or "127.0.0.1").strip()
+    bind_port = int(port or os.environ.get("AI_ENGINE_PORT") or 8100)
+
+    runtime = await startup_system(
+        base_data_dir=base_data_dir,
+        validate_providers=True,
+        connect_mcp=False,
+    )
+    app = create_internal_app(orchestrator=runtime.orchestrator, secret=secret)
+    config = uvicorn.Config(app, host=bind_host, port=bind_port, log_level="info")
+    server = uvicorn.Server(config)
+    try:
+        await server.serve()
+    finally:
+        await shutdown_system(runtime)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Personal Multi-Agent AI Operating System"
@@ -172,6 +205,24 @@ def main() -> None:
         action="store_true",
         help="Run diagnostics and exit without starting Telegram polling.",
     )
+    parser.add_argument(
+        "--mode",
+        choices=["telegram", "internal-api"],
+        default="telegram",
+        help="Run mode: telegram bot (default) or internal-api HTTP server.",
+    )
+    parser.add_argument(
+        "--host",
+        type=str,
+        default=None,
+        help="Bind host for --mode internal-api (defaults to AI_ENGINE_HOST or 127.0.0.1).",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=None,
+        help="Bind port for --mode internal-api (defaults to AI_ENGINE_PORT or 8100).",
+    )
     args = parser.parse_args()
 
     if args.health_check:
@@ -179,6 +230,14 @@ def main() -> None:
 
         report = asyncio.run(run_health_check(base_data_dir=args.data_dir))
         print(json.dumps(report, indent=2, default=str))
+    elif args.mode == "internal-api":
+        asyncio.run(
+            run_internal_api(
+                base_data_dir=args.data_dir,
+                host=args.host,
+                port=args.port,
+            )
+        )
     else:
         asyncio.run(run_bot_forever(base_data_dir=args.data_dir))
 

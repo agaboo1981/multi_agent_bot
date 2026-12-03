@@ -204,10 +204,6 @@ export async function updateProfile(
   await prisma.$transaction(async (tx) => {
     if (input.displayName) {
       const cleanName = input.displayName.trim();
-      await tx.user.update({
-        where: { id: auth.userId },
-        data: { displayName: cleanName },
-      });
       await tx.userProfile.update({
         where: { userId: auth.userId },
         data: { displayName: cleanName },

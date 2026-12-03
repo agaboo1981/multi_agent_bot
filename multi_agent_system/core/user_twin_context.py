@@ -87,6 +87,41 @@ def sign_internal_request(
     }
 
 
+def verify_internal_request(
+    secret: str,
+    method: str,
+    path_and_query: str,
+    timestamp: str,
+    signature: str,
+    now: int | None = None,
+    max_skew: int = 60,
+) -> bool:
+    """Verify HMAC-SHA256 internal request signature with constant-time compare."""
+    if not secret or len(secret) < 32:
+        return False
+    if not timestamp or not signature:
+        return False
+    try:
+        ts = int(str(timestamp).strip())
+    except ValueError:
+        return False
+
+    current = int(time.time()) if now is None else int(now)
+    if abs(current - ts) > max_skew:
+        return False
+
+    canonical = f"{ts}.{method.upper()}.{path_and_query}"
+    expected = hmac.new(
+        secret.encode("utf-8"),
+        canonical.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+    provided = str(signature).strip().lower()
+    if len(provided) != 64:
+        return False
+    return hmac.compare_digest(expected, provided)
+
+
 def format_user_twin_context(ctx: UserTwinContext) -> str:
     """Render authenticated User Twin context into a bounded, prompt-ready section."""
     lines: list[str] = [

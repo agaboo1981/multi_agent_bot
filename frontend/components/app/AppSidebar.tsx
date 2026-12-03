@@ -5,9 +5,11 @@ import { usePathname } from "next/navigation";
 import { useState } from "react";
 import {
   BrainCircuit,
+  Database,
   LayoutGrid,
   LogOut,
   Menu,
+  MessageSquare,
   PanelLeftClose,
   PanelLeftOpen,
   Sparkles,
@@ -27,9 +29,11 @@ import { NoaBrandMark } from "@/components/visuals/NoaBrandMark";
 import { SITE } from "@/lib/site";
 
 const NAV_ITEMS = [
-  { label: "Command Hub", href: "/app", icon: LayoutGrid },
-  { label: "Onboarding", href: "/app/onboarding", icon: Sparkles },
-  { label: "Your Twin", href: "/app/twin", icon: BrainCircuit },
+  { label: "Command Hub", href: "/app", icon: LayoutGrid, exact: true },
+  { label: "Onboarding", href: "/app/onboarding", icon: Sparkles, exact: false },
+  { label: "Your Twin", href: "/app/twin", icon: BrainCircuit, exact: true },
+  { label: "Talk to your Twin", href: "/app/twin/chat", icon: MessageSquare, exact: false },
+  { label: "Memory", href: "/app/twin/memory", icon: Database, exact: false },
 ] as const;
 
 export function AppSidebar() {
@@ -63,7 +67,7 @@ export function AppSidebar() {
               <nav aria-label="Workspace" className="mt-8 flex flex-1 flex-col gap-1.5">
                 {NAV_ITEMS.map((item) => {
                   const Icon = item.icon;
-                  const active = item.href === "/app" ? pathname === "/app" : pathname.startsWith(item.href);
+                  const active = item.exact ? pathname === item.href : pathname.startsWith(item.href);
                   return (
                     <SheetClose asChild key={item.href}>
                       <Link
@@ -87,11 +91,11 @@ export function AppSidebar() {
               </nav>
 
               <div className="mt-auto border-t border-border pt-4">
-                <p className="truncate text-sm font-medium text-foreground">{session?.displayName}</p>
-                <p className="truncate text-xs text-subtle-foreground">{session?.email}</p>
+                <p className="truncate text-sm font-medium text-foreground">{session?.user.displayName}</p>
+                <p className="truncate text-xs text-subtle-foreground">{session?.user.email}</p>
                 <button
                   type="button"
-                  onClick={signOut}
+                  onClick={() => void signOut()}
                   className="mt-3 flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-xl border border-border bg-surface-2 px-3.5 text-sm font-medium text-muted-foreground transition-colors hover:border-border-strong hover:text-foreground"
                 >
                   <LogOut className="size-4" aria-hidden="true" />
@@ -136,7 +140,7 @@ export function AppSidebar() {
           )}
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
-            const active = item.href === "/app" ? pathname === "/app" : pathname.startsWith(item.href);
+            const active = item.exact ? pathname === item.href : pathname.startsWith(item.href);
             return (
               <Link
                 key={item.href}
@@ -168,13 +172,13 @@ export function AppSidebar() {
                 {session?.workspace.name ?? "Workspace"}
               </p>
               <p className="mt-0.5 truncate text-sm font-medium text-foreground">
-                {session?.displayName}
+                {session?.user.displayName}
               </p>
             </div>
           )}
           <button
             type="button"
-            onClick={signOut}
+            onClick={() => void signOut()}
             title={collapsed ? "Sign out" : undefined}
             className={`flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-xl px-3 text-[0.9375rem] text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground ${
               collapsed ? "justify-center" : ""

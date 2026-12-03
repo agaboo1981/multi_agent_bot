@@ -1,4 +1,4 @@
-import { getAuth } from "@clerk/fastify";
+import { clerkClient, getAuth } from "@clerk/fastify";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { randomUUID } from "node:crypto";
@@ -20,6 +20,10 @@ export interface ClerkIdentity {
 export type ClerkAuthResolver = (
   request: FastifyRequest
 ) => Promise<ClerkIdentity | null> | ClerkIdentity | null;
+
+export type ClerkUserLookup = (
+  clerkUserId: string
+) => Promise<{ email?: string | null; displayName?: string | null } | null>;
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -55,6 +59,28 @@ export function defaultClerkAuthResolver(request: FastifyRequest): ClerkIdentity
   };
 }
 
+export async function defaultClerkUserLookup(
+  clerkUserId: string
+): Promise<{ email?: string | null; displayName?: string | null } | null> {
+  if (!process.env.CLERK_SECRET_KEY) {
+    return null;
+  }
+  try {
+    const user = await clerkClient.users.getUser(clerkUserId);
+    const primaryEmail =
+      user.emailAddresses.find((e) => e.id === user.primaryEmailAddressId)?.emailAddress ??
+      user.emailAddresses[0]?.emailAddress ??
+      null;
+    const fullName =
+      [user.firstName, user.lastName].filter(Boolean).join(" ").trim() ||
+      user.username ||
+      null;
+    return { email: primaryEmail, displayName: fullName };
+  } catch {
+    return null;
+  }
+}
+
 function slugifyWorkspace(name: string): string {
   const base = name
     .toLowerCase()
@@ -66,11 +92,22 @@ function slugifyWorkspace(name: string): string {
 
 async function provisionLocalUserAndWorkspace(
   prisma: PrismaClient,
-  identity: ClerkIdentity
+  identity: ClerkIdentity,
+  clerkUserLookup?: ClerkUserLookup
 ) {
-  const cleanEmail = identity.email?.trim().toLowerCase() || null;
+  let cleanEmail = identity.email?.trim().toLowerCase() || null;
+  let rawDisplayName = identity.displayName?.trim() || null;
+
+  if (!cleanEmail && clerkUserLookup) {
+    const fallback = await clerkUserLookup(identity.clerkUserId);
+    if (fallback) {
+      cleanEmail = fallback.email?.trim().toLowerCase() || cleanEmail;
+      rawDisplayName = fallback.displayName?.trim() || rawDisplayName;
+    }
+  }
+
   const displayName =
-    identity.displayName?.trim() ||
+    rawDisplayName ||
     (cleanEmail ? cleanEmail.split("@")[0] : "User");
   const workspaceName = `${displayName}'s Workspace`;
 
@@ -136,7 +173,8 @@ async function provisionLocalUserAndWorkspace(
 
 export function createAuthGuard(
   prisma: PrismaClient,
-  resolver: ClerkAuthResolver = defaultClerkAuthResolver
+  resolver: ClerkAuthResolver = defaultClerkAuthResolver,
+  clerkUserLookup?: ClerkUserLookup
 ) {
   return async function authenticate(
     request: FastifyRequest,
@@ -156,7 +194,7 @@ export function createAuthGuard(
     });
 
     if (!user) {
-      user = await provisionLocalUserAndWorkspace(prisma, identity);
+      user = await provisionLocalUserAndWorkspace(prisma, identity, clerkUserLookup);
     }
 
     if (user.status !== "active") {

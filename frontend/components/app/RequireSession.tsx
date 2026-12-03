@@ -1,46 +1,56 @@
 "use client";
 
 import { useEffect } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
+import { Button } from "@/components/ui/button";
 import { useSession } from "@/components/app/SessionProvider";
-import { signIn, signUp } from "@/lib/api/session";
-import { DEMO_ACCOUNT_EMAIL } from "@/lib/api/milestone";
 
-function previewMode(): "demo" | "empty" | null {
-  if (process.env.NODE_ENV === "production") return null;
-  if (typeof window === "undefined") return null;
-  const params = new URLSearchParams(window.location.search);
-  if (params.get("preview") === "empty") return "empty";
-  if (params.has("preview")) return "demo";
-  return null;
-}
-
-/** Client-side guard standing in for the backend's 401 on /api/v1/*. */
 export function RequireSession({ children }: { children: React.ReactNode }) {
-  const { session, loading } = useSession();
+  const { session, loading, error, refresh, signOut } = useSession();
   const router = useRouter();
+  const pathname = usePathname();
 
   useEffect(() => {
-    if (loading || session) return;
+    if (loading || session || error) return;
+    const search = typeof window !== "undefined" ? window.location.search : "";
+    const target = `${pathname || "/app"}${search}`;
+    router.replace(`/sign-in?redirect_url=${encodeURIComponent(target)}`);
+  }, [loading, session, error, pathname, router]);
 
-    // Development preview (screenshots/inspection): seed a mock session.
-    const preview = previewMode();
-    if (preview) {
-      const seed =
-        preview === "empty"
-          ? signUp("Alex Rivera", "alex@noa.app", "password123")
-          : signIn(DEMO_ACCOUNT_EMAIL, "demo-password");
-      seed.then(() => router.refresh());
-      return;
-    }
-
-    router.replace("/sign-in");
-  }, [loading, session, router]);
-
-  if (loading || !session) {
+  if (loading) {
     return (
-      <div className="flex min-h-svh items-center justify-center text-[0.9375rem] text-aurora-muted">
+      <div className="flex min-h-svh items-center justify-center bg-background text-[0.9375rem] text-muted-foreground">
         Checking your session…
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="flex min-h-svh items-center justify-center bg-background px-[var(--gutter)]">
+        <div className="w-full max-w-md rounded-2xl border border-border-strong bg-surface-2 p-6 text-center">
+          <p className="font-mono text-xs uppercase tracking-wider text-destructive">
+            {error.code}
+          </p>
+          <p className="mt-2 text-base font-medium text-foreground">
+            Unable to connect to your workspace
+          </p>
+          <p className="mt-2 text-sm text-muted-foreground">{error.message}</p>
+          <div className="mt-5 flex flex-wrap justify-center gap-3">
+            <Button onClick={() => void refresh()}>Retry</Button>
+            <Button variant="outline" onClick={() => void signOut()}>
+              Sign out
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!session) {
+    return (
+      <div className="flex min-h-svh items-center justify-center bg-background text-[0.9375rem] text-muted-foreground">
+        Redirecting to sign in…
       </div>
     );
   }

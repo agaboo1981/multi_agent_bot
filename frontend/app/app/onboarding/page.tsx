@@ -22,7 +22,7 @@ function answerText(
 }
 
 export default function OnboardingPage() {
-  const { session } = useSession();
+  const { session, getToken } = useSession();
   const [state, setState] = useState<OnboardingState | null>(null);
   const [index, setIndex] = useState(0);
   const [fromReview, setFromReview] = useState(false);
@@ -38,20 +38,27 @@ export default function OnboardingPage() {
   useEffect(() => {
     if (!session) return;
     let cancelled = false;
-    api.getOnboardingState(session).then((s) => {
-      if (cancelled) return;
-      setState(s);
-      const firstUnanswered = s.questions.findIndex((q) => !s.answers.some((a) => a.questionKey === q.key));
-      const start = firstUnanswered === -1 ? s.questions.length - 1 : firstUnanswered;
-      setIndex(Math.max(0, start));
-      const initial = answerText(s, s.questions[Math.max(0, start)].key);
-      setSelected(initial.selected);
-      setText(initial.text);
-    });
+    api
+      .getOnboardingState(getToken, session.workspace.id)
+      .then((s) => {
+        if (cancelled) return;
+        setState(s);
+        const firstUnanswered = s.questions.findIndex(
+          (q) => !s.answers.some((a) => a.questionKey === q.key)
+        );
+        const start = firstUnanswered === -1 ? s.questions.length - 1 : firstUnanswered;
+        setIndex(Math.max(0, start));
+        const initial = answerText(s, s.questions[Math.max(0, start)].key);
+        setSelected(initial.selected);
+        setText(initial.text);
+      })
+      .catch((err: ApiError) => {
+        if (!cancelled) setFormError(err.message ?? "Unable to load onboarding questions.");
+      });
     return () => {
       cancelled = true;
     };
-  }, [session]);
+  }, [session, getToken]);
 
   const question = state?.questions[index];
   const isLast = index === TOTAL_QUESTIONS - 1;
@@ -88,30 +95,34 @@ export default function OnboardingPage() {
     setPending(true);
     setFormError(null);
     try {
-      await api.saveOnboardingAnswers(session, [
-        kind === "skip"
-          ? { questionKey: question.key, skipped: true }
-          : { questionKey: question.key, text: trimmed, selectedOptions: selected },
-      ]);
+      const updated = await api.saveOnboardingAnswers(
+        getToken,
+        [
+          kind === "skip"
+            ? { questionKey: question.key, skipped: true }
+            : { questionKey: question.key, text: trimmed, selectedOptions: selected },
+        ],
+        session.workspace.id
+      );
 
       if (kind === "save") {
-        const refreshed = await api.getOnboardingState(session);
-        setState(refreshed);
+        setState(updated);
         setFromReview(false);
         return;
       }
 
       if (isLast) {
-        await api.completeOnboarding(session, { allowPartial: false });
-        const refreshed = await api.getOnboardingState(session);
+        await api.completeOnboarding(getToken, { allowPartial: false }, session.workspace.id);
+        const refreshed = await api.getOnboardingState(getToken, session.workspace.id);
         setState(refreshed);
         setFromReview(false);
         return;
       }
 
       const next = index + 1;
+      setState(updated);
       setIndex(next);
-      const draft = answerText(state, state.questions[next].key);
+      const draft = answerText(updated, updated.questions[next].key);
       setSelected(draft.selected);
       setText(draft.text);
       setError(null);
@@ -126,7 +137,13 @@ export default function OnboardingPage() {
   if (!state || !question) {
     return (
       <div className="mx-auto w-full max-w-[var(--max-width)] px-[var(--gutter)] py-24 text-[0.9375rem] text-muted-foreground">
-        Loading your questions…
+        {formError ? (
+          <p role="alert" className="text-destructive">
+            {formError}
+          </p>
+        ) : (
+          "Loading your questions…"
+        )}
       </div>
     );
   }
@@ -144,6 +161,9 @@ export default function OnboardingPage() {
           <div className="mt-6 flex flex-wrap items-center gap-4">
             <Button asChild size="lg" className="px-6 text-base">
               <Link href="/app/twin">See what your Twin knows</Link>
+            </Button>
+            <Button asChild variant="brand" size="lg" className="px-6 text-base">
+              <Link href="/app/twin/chat">Talk to your Twin</Link>
             </Button>
             <Button
               type="button"
@@ -211,7 +231,6 @@ export default function OnboardingPage() {
       </p>
 
       <div className="grid gap-8 md:grid-cols-12 md:gap-6">
-        {/* Question + Controls */}
         <div className="md:col-span-8">
           <div className="mb-6 rounded-2xl border border-border bg-surface-1 p-6 sm:p-7">
             <div className="flex items-center gap-3">
@@ -329,7 +348,6 @@ export default function OnboardingPage() {
           </div>
         </div>
 
-        {/* Sticky Dossier */}
         <div className="hidden md:col-span-4 md:block">
           <TwinDossier
             questions={state.questions}

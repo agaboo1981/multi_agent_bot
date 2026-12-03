@@ -31,6 +31,23 @@ SENSITIVE_OPERATION_CATEGORIES = {
     "sensitive_command",
 }
 
+WEB_TWIN_TOOL_ALLOWLIST: frozenset[str] = frozenset(
+    {
+        "memory_search",
+        "web_search",
+        "fetch_page",
+        "fetch_webpage",
+        "load_skill",
+    }
+)
+
+
+def is_tool_allowed_for_channel(tool_name: str, channel: str = "telegram") -> bool:
+    """Enforce strict tool allowlist on web-channel User Twin requests."""
+    if channel == "web":
+        return tool_name in WEB_TWIN_TOOL_ALLOWLIST
+    return True
+
 # Commands and shell patterns that must NEVER execute
 DANGEROUS_COMMAND_PATTERNS = [
     re.compile(r"(?i)\brm\s+(-[a-z]*r[a-z]*f|--no-preserve-root)\s+/(\s|$)"),

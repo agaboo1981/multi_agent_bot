@@ -1,25 +1,50 @@
 import "dotenv/config";
 import { buildApp } from "./app.js";
+import { loadEnv } from "./config/env.js";
 import { getPrismaClient } from "./infrastructure/prisma.js";
 import {
+  createMemoryQueue,
   createMemoryWorker,
   defaultMemoryExtractor,
 } from "./modules/memory/memory.queue.js";
+import { createAiEngineClient } from "./modules/twin/ai-engine.client.js";
+import {
+  createTwinReplyQueue,
+  createTwinReplyWorker,
+} from "./modules/twin/twin.queue.js";
 
 async function start(): Promise<void> {
+  const env = loadEnv();
   const prisma = getPrismaClient();
-  const app = await buildApp({ prisma });
-  const worker = process.env.REDIS_URL
-    ? createMemoryWorker(prisma, defaultMemoryExtractor, process.env.REDIS_URL)
-    : null;
 
-  const port = Number(process.env.PORT || 4000);
-  const host = process.env.HOST || "0.0.0.0";
+  const memoryQueue = createMemoryQueue(env.REDIS_URL);
+  const twinReplyQueue = createTwinReplyQueue(env.REDIS_URL);
+
+  const app = await buildApp({
+    prisma,
+    memoryQueue,
+    twinReplyQueue,
+    corsOrigins: env.CORS_ORIGINS,
+    internalServiceSecret: env.INTERNAL_SERVICE_SECRET,
+    clerkWebhookSigningSecret: env.CLERK_WEBHOOK_SIGNING_SECRET,
+  });
+
+  const memoryWorker = createMemoryWorker(prisma, defaultMemoryExtractor, env.REDIS_URL);
+  const aiClient = createAiEngineClient({
+    AI_ENGINE_URL: env.AI_ENGINE_URL,
+    INTERNAL_SERVICE_SECRET: env.INTERNAL_SERVICE_SECRET,
+    AI_ENGINE_TIMEOUT_MS: env.AI_ENGINE_TIMEOUT_MS,
+  });
+  const twinReplyWorker = createTwinReplyWorker(
+    prisma,
+    aiClient,
+    memoryQueue,
+    env.REDIS_URL
+  );
 
   const shutdown = async () => {
-    if (worker) {
-      await worker.close();
-    }
+    await twinReplyWorker.close();
+    await memoryWorker.close();
     await app.close();
     await prisma.$disconnect();
     process.exit(0);
@@ -28,8 +53,8 @@ async function start(): Promise<void> {
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);
 
-  await app.listen({ port, host });
-  console.log(`User Twin API listening on http://${host}:${port}`);
+  await app.listen({ port: env.PORT, host: env.HOST });
+  console.log(`User Twin API listening on http://${env.HOST}:${env.PORT}`);
 }
 
 start().catch((err) => {

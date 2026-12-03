@@ -3,7 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { Pencil } from "lucide-react";
+import { Database, MessageSquare, Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useSession } from "@/components/app/SessionProvider";
@@ -11,7 +11,7 @@ import { api, type StructuredProfile } from "@/lib/api/milestone";
 import { ALL_PROFILE_DOMAINS, DOMAIN_LABELS } from "@/lib/onboarding/questions";
 
 export default function TwinProfilePage() {
-  const { session } = useSession();
+  const { session, getToken } = useSession();
   const [profile, setProfile] = useState<StructuredProfile | null>(null);
   const [editing, setEditing] = useState(false);
   const [draftName, setDraftName] = useState("");
@@ -20,23 +20,33 @@ export default function TwinProfilePage() {
   useEffect(() => {
     if (!session) return;
     let cancelled = false;
-    api.getProfile(session).then((p) => {
-      if (cancelled) return;
-      setProfile(p);
-      setDraftName(p.displayName);
-    });
+    api
+      .getProfile(getToken, undefined, session.workspace.id)
+      .then((p) => {
+        if (cancelled) return;
+        setProfile(p);
+        setDraftName(p.displayName);
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [session]);
+  }, [session, getToken]);
 
   async function saveName() {
     if (!session || !draftName.trim()) return;
     setSavingName(true);
-    const updated = await api.updateProfile(session, { displayName: draftName.trim() });
-    setProfile(updated);
-    setSavingName(false);
-    setEditing(false);
+    try {
+      const updated = await api.updateProfile(
+        getToken,
+        { displayName: draftName.trim() },
+        session.workspace.id
+      );
+      setProfile(updated);
+      setEditing(false);
+    } finally {
+      setSavingName(false);
+    }
   }
 
   if (!profile) {
@@ -115,7 +125,7 @@ export default function TwinProfilePage() {
                   onChange={(e) => setDraftName(e.target.value)}
                   className="h-10 w-48 bg-background text-sm"
                 />
-                <Button size="sm" onClick={saveName} disabled={savingName}>
+                <Button size="sm" onClick={() => void saveName()} disabled={savingName}>
                   {savingName ? "Saving…" : "Save"}
                 </Button>
                 <Button
@@ -152,15 +162,27 @@ export default function TwinProfilePage() {
           </div>
         </div>
 
-        {facts.length === 0 && (
-          <div className="mt-6 border-t border-border pt-5">
+        <div className="mt-6 flex flex-wrap items-center gap-3 border-t border-border pt-5">
+          {facts.length === 0 && (
             <Button asChild size="lg" className="px-6 text-base">
               <Link href="/app/onboarding">
                 {started ? "Resume the questions" : "Answer the ten questions"}
               </Link>
             </Button>
-          </div>
-        )}
+          )}
+          <Button asChild variant={facts.length > 0 ? "default" : "outline"} size="lg">
+            <Link href="/app/twin/chat">
+              <MessageSquare className="size-4" aria-hidden="true" />
+              Talk to your Twin
+            </Link>
+          </Button>
+          <Button asChild variant="outline" size="lg">
+            <Link href="/app/twin/memory">
+              <Database className="size-4" aria-hidden="true" />
+              Manage Memory
+            </Link>
+          </Button>
+        </div>
       </section>
 
       {/* 8-Domain Bento Grid */}
