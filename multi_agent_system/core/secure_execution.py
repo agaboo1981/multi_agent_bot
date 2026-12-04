@@ -18,6 +18,8 @@ SPECIALIST_TOOL_ALLOWLIST: frozenset[str] = frozenset(
         "fetch_page",
         "fetch_webpage",
         "load_skill",
+        "load_skill_reference",
+        "ui_ux_catalog_search",
         "workspace_file_list",
         "workspace_file_read",
         "workspace_file_write",

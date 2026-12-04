@@ -56,17 +56,125 @@ export const SPECIALIST_TEAMS: Readonly<Record<SpecialistTeamKey, SpecialistTeam
       agents: Object.freeze([
         Object.freeze({
           roleKey: "web_architect_engineer",
-          title: "Web Architect & Engineer",
+          title: "Web Development Lead",
           description:
-            "Lead engineer responsible for designing and implementing web architecture, frontend pages, and API integrations.",
+            "Department coordinator: triages the request, activates only the specialists needed, arbitrates technical decisions with evidence, and consolidates verified deliverables.",
           isLead: true,
-          canDelegateTo: Object.freeze(["web_qa_reviewer"]),
+          canDelegateTo: Object.freeze([
+            "web_product_manager",
+            "web_business_analyst",
+            "web_ui_ux_designer",
+            "web_project_manager",
+            "web_backend_developer",
+            "web_frontend_developer",
+            "web_devops_engineer",
+            "web_qa_engineer",
+            "web_seo_content_specialist",
+            "web_qa_reviewer",
+          ]),
+        }),
+        Object.freeze({
+          roleKey: "web_product_manager",
+          title: "Product Manager",
+          description:
+            "Owns product vision, user stories, prioritisation and measurable acceptance criteria: decides what to build and why, not how delivery is sequenced.",
+          isLead: false,
+          canDelegateTo: Object.freeze([
+            "web_business_analyst",
+            "web_ui_ux_designer",
+            "web_project_manager",
+          ]),
+        }),
+        Object.freeze({
+          roleKey: "web_project_manager",
+          title: "Project Manager",
+          description:
+            "Owns work breakdown, sequencing, dependencies, assignment and delivery tracking: decides how and when work lands, without redefining product scope.",
+          isLead: false,
+          canDelegateTo: Object.freeze([
+            "web_backend_developer",
+            "web_frontend_developer",
+            "web_devops_engineer",
+            "web_qa_engineer",
+            "web_seo_content_specialist",
+          ]),
+        }),
+        Object.freeze({
+          roleKey: "web_business_analyst",
+          title: "Business / System Analyst",
+          description:
+            "Translates product intent into workflows, data flows, business rules, state transitions and functional specifications engineers can implement.",
+          isLead: false,
+          canDelegateTo: Object.freeze([
+            "web_ui_ux_designer",
+            "web_project_manager",
+          ]),
+        }),
+        Object.freeze({
+          roleKey: "web_ui_ux_designer",
+          title: "UI/UX Designer",
+          description:
+            "Owns user flows, information architecture, design systems and tokens, responsive rules and WCAG 2.2 AA accessibility requirements.",
+          isLead: false,
+          canDelegateTo: Object.freeze([
+            "web_project_manager",
+          ]),
+        }),
+        Object.freeze({
+          roleKey: "web_frontend_developer",
+          title: "Frontend Developer",
+          description:
+            "Implements responsive, accessible interfaces, component architecture, state handling and backend API integration.",
+          isLead: false,
+          canDelegateTo: Object.freeze([
+            "web_devops_engineer",
+            "web_qa_engineer",
+          ]),
+        }),
+        Object.freeze({
+          roleKey: "web_backend_developer",
+          title: "Backend Developer",
+          description:
+            "Implements APIs, database schemas and migrations, authentication and authorisation, business logic, idempotency and queue workers.",
+          isLead: false,
+          canDelegateTo: Object.freeze([
+            "web_frontend_developer",
+            "web_devops_engineer",
+            "web_qa_engineer",
+          ]),
+        }),
+        Object.freeze({
+          roleKey: "web_qa_engineer",
+          title: "QA Engineer",
+          description:
+            "Owns test planning, functional and end-to-end coverage, defect reproduction and regression matrices; does not author production features.",
+          isLead: false,
+          canDelegateTo: Object.freeze(["web_seo_content_specialist"]),
+        }),
+        Object.freeze({
+          roleKey: "web_devops_engineer",
+          title: "DevOps Engineer",
+          description:
+            "Owns CI/CD, infrastructure configuration, environment and secret hygiene, deployment runbooks, observability and rollback plans.",
+          isLead: false,
+          canDelegateTo: Object.freeze([
+            "web_qa_engineer",
+            "web_seo_content_specialist",
+          ]),
+        }),
+        Object.freeze({
+          roleKey: "web_seo_content_specialist",
+          title: "SEO & Content Specialist",
+          description:
+            "Owns technical SEO (robots, sitemaps, canonicals, structured data, metadata), content structure and discoverability.",
+          isLead: false,
+          canDelegateTo: Object.freeze([]),
         }),
         Object.freeze({
           roleKey: "web_qa_reviewer",
-          title: "Web QA Reviewer",
+          title: "Independent QA & Security Reviewer",
           description:
-            "Reviews implemented web artifacts for correctness, security, accessibility, and acceptance criteria compliance.",
+            "Independent quality gate: reviews implemented web artifacts for correctness, security, accessibility and acceptance criteria compliance, and issues the gate verdict.",
           isLead: false,
           canDelegateTo: Object.freeze([]),
         }),
@@ -78,8 +186,11 @@ export const SPECIALIST_TEAMS: Readonly<Record<SpecialistTeamKey, SpecialistTeam
       ]),
       allowedTools: Object.freeze([
         "web_search",
+        "fetch_page",
         "fetch_webpage",
         "load_skill",
+        "load_skill_reference",
+        "ui_ux_catalog_search",
         "workspace_file_list",
         "workspace_file_read",
         "workspace_file_write",
@@ -87,12 +198,12 @@ export const SPECIALIST_TEAMS: Readonly<Record<SpecialistTeamKey, SpecialistTeam
         "request_human_approval",
       ]),
       limits: Object.freeze({
-        maxDelegationDepth: 1,
-        maxStepsPerAgent: 5,
-        maxTotalAgentCalls: 2,
+        maxDelegationDepth: 2,
+        maxStepsPerAgent: 6,
+        maxTotalAgentCalls: 12,
         timeoutMs: 90000,
-        maxTokenBudget: 32000,
-        maxAttempts: 3,
+        maxTokenBudget: 64000,
+        maxAttempts: 4,
       }),
       expectedOutputFormat:
         "Structured specialist report with summary, workCompleted, outputReferences, decisionsMade, outstandingIssues, errorsOrLimitations, and recommendedNextSteps.",

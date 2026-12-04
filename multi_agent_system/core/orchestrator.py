@@ -22,6 +22,7 @@ from multi_agent_system.config.settings import SystemSettings
 from multi_agent_system.core.agent_factory import AgentFactory
 from multi_agent_system.core.agent_registry import AgentRegistry
 from multi_agent_system.core.ai_discovery import AIDiscoveryService
+from multi_agent_system.core.checkpoint_client import TaskPersistenceClient
 from multi_agent_system.core.collaboration import CollaborationEngine
 from multi_agent_system.core.connector_tools import ConnectorGatewayClient
 from multi_agent_system.core.content_studio import ContentStudio
@@ -78,6 +79,7 @@ class Orchestrator:
         gateway: ModelGateway | None = None,
         twin_context_client: UserTwinContextClient | None = None,
         connector_gateway_client: ConnectorGatewayClient | None = None,
+        task_persistence_client: TaskPersistenceClient | None = None,
     ) -> None:
         self.settings = settings
         self.secrets = secrets
@@ -88,6 +90,11 @@ class Orchestrator:
             connector_gateway_client
             if connector_gateway_client is not None
             else ConnectorGatewayClient.from_env()
+        )
+        self.task_persistence_client = (
+            task_persistence_client
+            if task_persistence_client is not None
+            else TaskPersistenceClient.from_env()
         )
 
         self.memory = SQLiteMemoryManager(db=db, secrets=secrets)

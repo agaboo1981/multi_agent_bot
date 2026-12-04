@@ -151,7 +151,10 @@ export async function processSpecialistTask(
   prisma: PrismaClient,
   aiClient: Pick<SpecialistAiEngineClient, "executeSpecialistTask">,
   data: SpecialistTaskJobData,
-  options: { isFinalAttempt?: boolean } = {}
+  options: {
+    isFinalAttempt?: boolean;
+    queue?: Queue<SpecialistTaskJobData>;
+  } = {}
 ): Promise<"completed" | "waiting_for_approval" | "skipped" | "failed"> {
   const isFinalAttempt = options.isFinalAttempt ?? true;
   const claimStartedAt = new Date();
@@ -417,6 +420,7 @@ export async function processSpecialistTask(
       notes,
       allowCollaboration:
         team.limits.maxDelegationDepth > 0 && team.agents.length > 1,
+      teamV2Enabled: process.env.WEB_DEV_TEAM_V2_ENABLED === "true",
     },
     approvedActions,
     attempt: task.attempts,
@@ -428,6 +432,26 @@ export async function processSpecialistTask(
       maxTokenBudget: team.limits.maxTokenBudget,
     },
   };
+
+  const latestCheckpoint = await prisma.taskCheckpoint.findFirst({
+    where: {
+      taskId: task.id,
+      userId: task.userId,
+      workspaceId: task.workspaceId,
+    },
+    orderBy: [{ createdAt: "desc" }],
+  });
+  if (latestCheckpoint) {
+    executeReq.checkpoint = {
+      attempt: latestCheckpoint.attempt,
+      phase: latestCheckpoint.phase,
+      stepIndex: latestCheckpoint.stepIndex,
+      state:
+        latestCheckpoint.stateJson && typeof latestCheckpoint.stateJson === "object"
+          ? (latestCheckpoint.stateJson as Record<string, unknown>)
+          : {},
+    };
+  }
 
   try {
     const engineRes = await aiClient.executeSpecialistTask(executeReq);
@@ -523,6 +547,57 @@ export async function processSpecialistTask(
         await releaseIfActive("task_skipped");
       }
       return outcome;
+    }
+
+    if (engineRes.status === "checkpoint_yield") {
+      const yielded = await prisma.specialistTask.updateMany({
+        where: { id: task.id, status: "running" },
+        data: {
+          status: "queued",
+        },
+      });
+      if (yielded.count === 0) {
+        await releaseIfActive("task_yield_skipped");
+        return "skipped";
+      }
+
+      await prisma.taskEvent.create({
+        data: {
+          taskId: task.id,
+          userId: task.userId,
+          workspaceId: task.workspaceId,
+          eventType: "checkpoint_yielded",
+          actor: "task_worker",
+          fromStatus: "running",
+          toStatus: "queued",
+          attempt: task.attempts,
+          detailsJson: redactJsonDetails({
+            checkpointStepIndex: latestCheckpoint?.stepIndex ?? null,
+            verificationStatus: engineRes.verificationStatus ?? null,
+          }) as object,
+        },
+      });
+
+      if (!options.queue) {
+        await releaseIfActive("checkpoint_yield_without_queue");
+        throw new SpecialistFailureError(
+          "checkpoint_yield_unavailable",
+          "Task yielded at a checkpoint but no continuation queue is configured.",
+          false,
+          engineRes.usage
+        );
+      }
+
+      await options.queue.add(
+        "specialist-task",
+        {
+          taskId: task.id,
+          approvedActionTypes: data.approvedActionTypes ?? [],
+          reservationId: data.reservationId,
+        },
+        { jobId: `${task.id}:resume:${task.attempts}` }
+      );
+      return "skipped";
     }
 
     if (engineRes.status === "failed") {
@@ -775,8 +850,15 @@ export function createSpecialistTaskWorker(
   prisma: PrismaClient,
   aiClient: Pick<SpecialistAiEngineClient, "executeSpecialistTask">,
   redisUrl = process.env.REDIS_URL || "redis://127.0.0.1:6379",
-  queueName = SPECIALIST_TASK_QUEUE_NAME
+  queueName = SPECIALIST_TASK_QUEUE_NAME,
+  queue?: Queue<SpecialistTaskJobData>
 ): Worker<SpecialistTaskJobData> {
+  const resumeQueue =
+    queue ??
+    new Queue<SpecialistTaskJobData>(queueName, {
+      connection: parseRedisConnection(redisUrl),
+    });
+
   return new Worker<SpecialistTaskJobData>(
     queueName,
     async (job) => {
@@ -784,6 +866,7 @@ export function createSpecialistTaskWorker(
       const isFinalAttempt = job.attemptsMade + 1 >= maxAttempts;
       return processSpecialistTask(prisma, aiClient, job.data, {
         isFinalAttempt,
+        queue: resumeQueue,
       });
     },
     {
