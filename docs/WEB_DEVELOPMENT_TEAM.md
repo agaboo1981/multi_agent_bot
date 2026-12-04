@@ -80,6 +80,11 @@ vendored file whose hash does not match, and wraps every skill body in
 `WEB_DEV_TEAM_V2_ENABLED` (default `false`) enables the nine-specialist plan, meetings,
 checkpoint resume, and QA gate for the web team. Other teams are unaffected.
 
+With the flag off the engine pins the original topology and cost bounds: the coordinator
+may delegate only to `web_qa_reviewer`, delegation depth stays at 1, and the team keeps
+the 2-call / 32k-token / 3-attempt limits. Enabling the department is therefore an
+explicit rollout decision, not a silent cost increase.
+
 ## Database and API
 
 - `task_checkpoints` — `(taskId, attempt, stepIndex)` unique, `state_json` powers resume.

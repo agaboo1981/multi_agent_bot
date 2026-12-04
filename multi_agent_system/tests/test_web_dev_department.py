@@ -18,6 +18,7 @@ from multi_agent_system.core.specialist_teams import (
     PREBUILT_SPECIALIST_TEAMS,
     build_web_plan_block,
     plan_web_development_task,
+    resolve_web_execution_scope,
 )
 from multi_agent_system.core.ui_ux_catalog_tool import search_design_catalog
 from multi_agent_system.skills.skill_manager import SkillManager
@@ -48,6 +49,35 @@ def test_plan_block_lists_activated_roles_and_gate() -> None:
     assert "web_qa_reviewer" in block
     for role in plan["roles"]:
         assert role in block
+
+
+def test_flag_off_restores_legacy_two_role_scope() -> None:
+    """With the department disabled the coordinator may only reach the QA reviewer."""
+    scope = resolve_web_execution_scope(
+        team_key="web_development", v2_enabled=False, plan=None
+    )
+    assert scope["plan_roles"] == {"web_qa_reviewer"}
+    assert scope["max_agent_calls"] == 2
+    assert scope["max_delegation_depth"] == 1
+
+
+def test_flag_on_scopes_delegation_to_the_activated_plan() -> None:
+    plan = plan_web_development_task("Add an API endpoint and a React component")
+    scope = resolve_web_execution_scope(
+        team_key="web_development", v2_enabled=True, plan=plan
+    )
+    assert scope["plan_roles"] == set(plan["roles"])
+    assert scope["tier"] == plan["tier"]
+    assert "max_agent_calls" not in scope
+
+
+def test_non_web_teams_are_untouched_by_the_flag() -> None:
+    assert resolve_web_execution_scope(
+        team_key="research", v2_enabled=False, plan=None
+    ) == {}
+    assert resolve_web_execution_scope(
+        team_key="app_development", v2_enabled=True, plan=None
+    ) == {}
 
 
 def test_select_participants_bounds_meeting_size() -> None:

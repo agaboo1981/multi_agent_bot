@@ -405,6 +405,26 @@ def build_web_plan_block(plan: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def resolve_web_execution_scope(
+    *, team_key: str, v2_enabled: bool, plan: dict[str, Any] | None
+) -> dict[str, Any]:
+    """Return the runtime scope overrides for the web team.
+
+    With the department enabled the activated plan bounds delegation. With it disabled
+    the original two-role topology and its cost bounds are restored, so the flag remains
+    an explicit rollout decision.
+    """
+    if team_key != WEB_DEV_TEAM_KEY:
+        return {}
+    if v2_enabled and plan is not None:
+        return {"plan_roles": set(plan["roles"]), "tier": int(plan["tier"])}
+    return {
+        "plan_roles": {WEB_QA_GATE_ROLE},
+        "max_agent_calls": 2,
+        "max_delegation_depth": 1,
+    }
+
+
 PREBUILT_SPECIALIST_TEAMS: dict[str, SpecialistTeamSpec] = {
     "web_development": SpecialistTeamSpec(
         team_key="web_development",
@@ -1742,7 +1762,8 @@ class SpecialistTaskExecutor:
         )
 
         web_plan: dict[str, Any] | None = None
-        if team.team_key == WEB_DEV_TEAM_KEY and self._v2_enabled(raw_context):
+        web_v2_active = team.team_key == WEB_DEV_TEAM_KEY and self._v2_enabled(raw_context)
+        if web_v2_active:
             requested_roles = raw_context.get("requestedRoles") or raw_context.get("requested_roles") or []
             if not isinstance(requested_roles, list):
                 requested_roles = []
@@ -1758,9 +1779,13 @@ class SpecialistTaskExecutor:
             "max_depth_reached": initial_depth,
             "approval_tool_invoked": False,
         }
-        if web_plan is not None:
-            run_state["plan_roles"] = set(web_plan["roles"])
-            run_state["tier"] = int(web_plan["tier"])
+        run_state.update(
+            resolve_web_execution_scope(
+                team_key=team.team_key,
+                v2_enabled=web_v2_active,
+                plan=web_plan,
+            )
+        )
         deadline = t_start + timeout_sec
         fallback_errors: list[str] = []
 
@@ -1976,25 +2001,34 @@ class SpecialistTaskExecutor:
                 )
 
             next_depth = exec_ctx.delegation_depth + 1
-            if next_depth > team.max_delegation_depth:
-                return _record_blocked(
-                    f"Maximum delegation depth ({team.max_delegation_depth}) exceeded."
-                )
-
-            if run_state["total_agent_calls"] >= team.max_total_agent_calls:
-                return _record_blocked(
-                    f"Maximum total agent calls ({team.max_total_agent_calls}) reached."
-                )
-
+            effective_max_depth = int(
+                run_state.get("max_delegation_depth", team.max_delegation_depth)
+            )
             if not sub_objective:
                 return _record_blocked("Delegated subtask objective must not be empty.")
 
+            # A repeated subtask is redundant regardless of remaining budget, so reject it
+            # before spending a call on the budget check.
             norm_obj = " ".join(sub_objective.lower().split())
             dedup_hash = hashlib.sha256(f"{target_role_key}::{norm_obj}".encode("utf-8")).hexdigest()
             if dedup_hash in exec_ctx.delegation_registry:
                 return _record_blocked(
                     f"Duplicate subtask delegation to '{target_role_key}' blocked."
                 )
+
+            if next_depth > effective_max_depth:
+                return _record_blocked(
+                    f"Maximum delegation depth ({effective_max_depth}) exceeded."
+                )
+
+            effective_max_calls = int(
+                run_state.get("max_agent_calls", team.max_total_agent_calls)
+            )
+            if run_state["total_agent_calls"] >= effective_max_calls:
+                return _record_blocked(
+                    f"Maximum total agent calls ({effective_max_calls}) reached."
+                )
+
             exec_ctx.delegation_registry.add(dedup_hash)
 
             run_state["total_agent_calls"] += 1

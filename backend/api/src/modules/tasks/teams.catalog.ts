@@ -473,10 +473,28 @@ export const SPECIALIST_TEAMS: Readonly<Record<SpecialistTeamKey, SpecialistTeam
     }),
   });
 
+const WEB_DEVELOPMENT_LEGACY_LIMITS: SpecialistTeamLimits = Object.freeze({
+  maxDelegationDepth: 1,
+  maxStepsPerAgent: 5,
+  maxTotalAgentCalls: 2,
+  timeoutMs: 90000,
+  maxTokenBudget: 32000,
+  maxAttempts: 3,
+});
+
+/** The v2 department bills more per task; keep the original bounds until it is enabled. */
+function webDevTeamV2Enabled(): boolean {
+  return process.env.WEB_DEV_TEAM_V2_ENABLED === "true";
+}
+
 export function getSpecialistTeam(key: SpecialistTeamKey): SpecialistTeamSpec {
-  return SPECIALIST_TEAMS[key];
+  const team = SPECIALIST_TEAMS[key];
+  if (key === "web_development" && !webDevTeamV2Enabled()) {
+    return { ...team, limits: WEB_DEVELOPMENT_LEGACY_LIMITS };
+  }
+  return team;
 }
 
 export function listSpecialistTeams(): SpecialistTeamSpec[] {
-  return PREBUILT_TEAM_KEYS.map((key) => SPECIALIST_TEAMS[key]);
+  return PREBUILT_TEAM_KEYS.map((key) => getSpecialistTeam(key));
 }

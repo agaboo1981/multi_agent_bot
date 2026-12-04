@@ -96,6 +96,8 @@ describe("Milestone 6 — Specialist Teams, Task Control Plane & Approvals", () 
   const addMock = vi.fn(async () => ({ id: "mock-job" }));
 
   beforeAll(async () => {
+    // This suite asserts the expanded web department catalog.
+    process.env.WEB_DEV_TEAM_V2_ENABLED = "true";
     prisma = createTestPrisma();
     await prisma.$connect();
     await resetDatabase(prisma);
