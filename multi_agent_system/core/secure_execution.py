@@ -149,7 +149,17 @@ _REDACTION_PATTERNS: list[tuple[re.Pattern[str], str]] = [
             r"TELEGRAM_BOT_TOKEN|OPENROUTER_API_KEY|GEMINI_API_KEY|ANTHROPIC_AUTH_TOKEN|"
             r"OPENAI_API_KEY|EXA_API_KEY|SEARCH_API_KEY|BOX_TOKEN|AWS_SECRET_ACCESS_KEY|"
             r"JWT_SECRET|SESSION_SECRET|ENCRYPTION_KEY|PRIVATE_KEY|SECRET_KEY|API_KEY|"
-            r"AUTH_TOKEN|password|secret|api_key|token)\s*([:=])\s*[\"']?([^\s\"',;\n\r}]+)[\"']?"
+            r"AUTH_TOKEN|password|secret|api_key|token)\s*([:=])\s*(\\*[\"'])([^\n\r\"'\\]+)\3"
+        ),
+        r"\1\2\3[REDACTED_SECRET]\3",
+    ),
+    (
+        re.compile(
+            r"(?i)\b(CLERK_SECRET_KEY|INTERNAL_SERVICE_SECRET|DATABASE_URL|DIRECT_URL|"
+            r"TELEGRAM_BOT_TOKEN|OPENROUTER_API_KEY|GEMINI_API_KEY|ANTHROPIC_AUTH_TOKEN|"
+            r"OPENAI_API_KEY|EXA_API_KEY|SEARCH_API_KEY|BOX_TOKEN|AWS_SECRET_ACCESS_KEY|"
+            r"JWT_SECRET|SESSION_SECRET|ENCRYPTION_KEY|PRIVATE_KEY|SECRET_KEY|API_KEY|"
+            r"AUTH_TOKEN|password|secret|api_key|token)\s*([:=])\s*(?![\"'\\])([^\s\"',;\n\r}]+)"
         ),
         r"\1\2[REDACTED_SECRET]",
     ),

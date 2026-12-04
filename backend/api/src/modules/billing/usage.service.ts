@@ -255,13 +255,14 @@ export function calculateBilledUnitsFromUsage(
       quantity: BigInt(billableToolCalls),
       unit: "calls",
       billedUnits: billableToolCalls * 5,
-      provider: null,
-      model: null,
+      provider: !costAttached ? provider : null,
+      model: !costAttached ? model : null,
       promptTokens: null,
       completionTokens: null,
       totalTokens: null,
-      reportedCostUsd: null,
+      reportedCostUsd: !costAttached ? reportedCostUsd : null,
     });
+    costAttached = true;
   }
 
   if (fileStorageBytes > 0) {
@@ -583,6 +584,7 @@ export async function settleUsageReservation(
     conversationId?: string | null;
     specialistTaskId?: string | null;
     incrementTasksUsed?: boolean;
+    metadata?: Record<string, unknown>;
     now?: Date;
   }
 ): Promise<{
@@ -762,10 +764,10 @@ export async function settleUsageReservation(
           estimatedCostMicroUsd: cost.estimatedCostMicroUsd,
           actualCostMicroUsd: cost.actualCostMicroUsd,
           idempotencyKey: `usage_res_${reservation.id}_${idx}_${line.resourceType}`,
-          metadataJson:
-            unbilledOverageUnits > 0
-              ? { unbilledOverageUnits }
-              : {},
+          metadataJson: {
+            ...(params.metadata ?? {}),
+            ...(unbilledOverageUnits > 0 ? { unbilledOverageUnits } : {}),
+          } as object,
         },
       });
       createdRecords.push(rec);
@@ -777,6 +779,52 @@ export async function settleUsageReservation(
       usageRecords: createdRecords,
     };
   });
+}
+
+export async function recordUnbilledUsageEvent(
+  db: DbClient,
+  params: {
+    userId: string;
+    workspaceId: string;
+    conversationId?: string | null;
+    specialistTaskId?: string | null;
+    resourceType: UsageResourceType;
+    quantity: bigint;
+    unit: string;
+    provider?: string | null;
+    model?: string | null;
+    idempotencyKey: string;
+    metadata?: Record<string, unknown>;
+  }
+): Promise<UsageRecord | null> {
+  try {
+    return await db.usageRecord.create({
+      data: {
+        userId: params.userId,
+        workspaceId: params.workspaceId,
+        conversationId: params.conversationId ?? null,
+        specialistTaskId: params.specialistTaskId ?? null,
+        resourceType: params.resourceType,
+        quantity: params.quantity,
+        unit: params.unit,
+        billedUnits: 0,
+        allowanceUnitsUsed: 0,
+        prepaidUnitsUsed: 0,
+        provider: params.provider ?? null,
+        model: params.model ?? null,
+        costSource: "unpriced",
+        estimatedCostMicroUsd: null,
+        actualCostMicroUsd: null,
+        idempotencyKey: params.idempotencyKey,
+        metadataJson: (params.metadata ?? {}) as object,
+      },
+    });
+  } catch (err) {
+    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
+      return null;
+    }
+    throw err;
+  }
 }
 
 export async function releaseUsageReservation(

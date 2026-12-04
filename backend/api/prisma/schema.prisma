@@ -193,6 +193,54 @@ enum FileProcessingStatus {
   skipped
 }
 
+enum ConnectorCategory {
+  native
+  mcp
+  managed
+}
+
+enum ConnectorAuthType {
+  oauth2
+  api_key
+  bearer_token
+  custom_header
+  none
+}
+
+enum ConnectorConnectionStatus {
+  pending_auth
+  connected
+  degraded
+  error
+  disconnected
+  revoked
+}
+
+enum ConnectorAuthStatus {
+  unauthenticated
+  authenticated
+  expired
+  refresh_failed
+  revoked
+}
+
+enum ConnectorRiskLevel {
+  read_only
+  low_risk_write
+  consequential_write
+  destructive
+}
+
+enum ConnectorExecutionStatus {
+  pending
+  waiting_for_approval
+  running
+  completed
+  failed
+  cancelled
+  rejected
+}
+
 model User {
   id          String   @id @default(uuid()) @db.Uuid
   clerkUserId String   @unique @map("clerk_user_id")
@@ -231,6 +279,11 @@ model User {
   projectDecisions       ProjectDecision[]
   files                  WorkspaceFile[]
   fileProcessingJobs     FileProcessingJob[]
+  connectorConnections   ConnectorConnection[]
+  connectorCredentials   ConnectorCredential[]
+  connectorOAuthStates   ConnectorOAuthState[]
+  connectorPermissions   ConnectorToolPermission[]
+  connectorExecutions    ConnectorToolExecution[]
 
   @@map("users")
 }
@@ -247,33 +300,39 @@ model Workspace {
   createdAt    DateTime  @default(now()) @map("created_at")
   updatedAt    DateTime  @updatedAt @map("updated_at")
 
-  owner               User                  @relation("WorkspaceOwner", fields: [ownerUserId], references: [id], onDelete: Cascade)
-  memberships         WorkspaceMembership[]
-  userProfiles        UserProfile[]
-  onboardingAnswers   OnboardingAnswer[]
-  profileFacts        ProfileFact[]
-  memoryItems         MemoryItem[]
-  memoryEvents        MemoryEvent[]
-  memorySettings      UserMemorySettings[]
-  conversations       Conversation[]
-  messages            Message[]
-  specialistTasks     SpecialistTask[]
-  taskApprovals       TaskApproval[]
-  taskEvents          TaskEvent[]
-  taskOutputArtifacts TaskOutputArtifact[]
-  subscriptions       Subscription[]
-  subscriptionEvents  SubscriptionEvent[]
-  allowancePeriods    AllowancePeriod[]
-  creditAccounts      CreditAccount[]
-  creditLedgerEntries CreditLedgerEntry[]
-  usageReservations   UsageReservation[]
-  usageRecords        UsageRecord[]
-  paymentTransactions PaymentTransaction[]
-  projects            Project[]
-  projectContexts     ProjectContext[]
-  projectDecisions    ProjectDecision[]
-  files               WorkspaceFile[]
-  fileProcessingJobs  FileProcessingJob[]
+  owner                User                      @relation("WorkspaceOwner", fields: [ownerUserId], references: [id], onDelete: Cascade)
+  memberships          WorkspaceMembership[]
+  userProfiles         UserProfile[]
+  onboardingAnswers    OnboardingAnswer[]
+  profileFacts         ProfileFact[]
+  memoryItems          MemoryItem[]
+  memoryEvents         MemoryEvent[]
+  memorySettings       UserMemorySettings[]
+  conversations        Conversation[]
+  messages             Message[]
+  specialistTasks      SpecialistTask[]
+  taskApprovals        TaskApproval[]
+  taskEvents           TaskEvent[]
+  taskOutputArtifacts  TaskOutputArtifact[]
+  subscriptions        Subscription[]
+  subscriptionEvents   SubscriptionEvent[]
+  allowancePeriods     AllowancePeriod[]
+  creditAccounts       CreditAccount[]
+  creditLedgerEntries  CreditLedgerEntry[]
+  usageReservations    UsageReservation[]
+  usageRecords         UsageRecord[]
+  paymentTransactions  PaymentTransaction[]
+  projects             Project[]
+  projectContexts      ProjectContext[]
+  projectDecisions     ProjectDecision[]
+  files                WorkspaceFile[]
+  fileProcessingJobs   FileProcessingJob[]
+  connectorConnections ConnectorConnection[]
+  connectorCredentials ConnectorCredential[]
+  connectorOAuthStates ConnectorOAuthState[]
+  connectorTools       ConnectorTool[]
+  connectorPermissions ConnectorToolPermission[]
+  connectorExecutions  ConnectorToolExecution[]
 
   @@index([ownerUserId])
   @@map("workspaces")
@@ -464,12 +523,13 @@ model Conversation {
   updatedAt     DateTime  @updatedAt @map("updated_at")
   archivedAt    DateTime? @map("archived_at")
 
-  user            User             @relation(fields: [userId], references: [id], onDelete: Cascade)
-  workspace       Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  project         Project?         @relation(fields: [projectId], references: [id], onDelete: SetNull)
-  messages        Message[]
-  specialistTasks SpecialistTask[]
-  usageRecords    UsageRecord[]
+  user                User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace           Workspace                @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  project             Project?                 @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  messages            Message[]
+  specialistTasks     SpecialistTask[]
+  usageRecords        UsageRecord[]
+  connectorExecutions ConnectorToolExecution[]
 
   @@index([userId, workspaceId, lastMessageAt])
   @@index([workspaceId, projectId])
@@ -531,17 +591,19 @@ model SpecialistTask {
   createdAt              DateTime             @default(now()) @map("created_at")
   updatedAt              DateTime             @updatedAt @map("updated_at")
 
-  user         User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
-  workspace    Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  conversation Conversation?        @relation(fields: [conversationId], references: [id], onDelete: SetNull)
-  project      Project?             @relation(fields: [projectId], references: [id], onDelete: SetNull)
-  parentTask   SpecialistTask?      @relation("TaskHierarchy", fields: [parentTaskId], references: [id], onDelete: SetNull)
-  subtasks     SpecialistTask[]     @relation("TaskHierarchy")
-  approvals    TaskApproval[]
-  events       TaskEvent[]
-  artifacts    TaskOutputArtifact[]
-  usageRecords UsageRecord[]
-  files        WorkspaceFile[]
+  user                 User                      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace            Workspace                 @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  conversation         Conversation?             @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+  project              Project?                  @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  parentTask           SpecialistTask?           @relation("TaskHierarchy", fields: [parentTaskId], references: [id], onDelete: SetNull)
+  subtasks             SpecialistTask[]          @relation("TaskHierarchy")
+  approvals            TaskApproval[]
+  events               TaskEvent[]
+  artifacts            TaskOutputArtifact[]
+  usageRecords         UsageRecord[]
+  files                WorkspaceFile[]
+  connectorPermissions ConnectorToolPermission[]
+  connectorExecutions  ConnectorToolExecution[]
 
   @@unique([userId, idempotencyKey])
   @@index([userId, workspaceId, status, createdAt])
@@ -552,30 +614,38 @@ model SpecialistTask {
 }
 
 model TaskApproval {
-  id                String             @id @default(uuid()) @db.Uuid
-  taskId            String             @map("task_id") @db.Uuid
-  userId            String             @map("user_id") @db.Uuid
-  workspaceId       String             @map("workspace_id") @db.Uuid
-  actionType        ApprovalActionType @map("action_type")
-  requestedByAgent  String             @map("requested_by_agent") @db.VarChar(100)
-  title             String             @db.VarChar(200)
-  description       String             @db.Text
-  actionPayloadJson Json               @default("{}") @map("action_payload_json")
-  status            ApprovalStatus     @default(pending)
-  decisionNote      String?            @map("decision_note") @db.Text
-  decidedByUserId   String?            @map("decided_by_user_id") @db.Uuid
-  expiresAt         DateTime           @map("expires_at")
-  decidedAt         DateTime?          @map("decided_at")
-  createdAt         DateTime           @default(now()) @map("created_at")
-  updatedAt         DateTime           @updatedAt @map("updated_at")
+  id                    String             @id @default(uuid()) @db.Uuid
+  taskId                String?            @map("task_id") @db.Uuid
+  userId                String             @map("user_id") @db.Uuid
+  workspaceId           String             @map("workspace_id") @db.Uuid
+  connectorConnectionId String?            @map("connector_connection_id") @db.Uuid
+  connectorToolId       String?            @map("connector_tool_id") @db.Uuid
+  connectorExecutionId  String?            @map("connector_execution_id") @db.Uuid
+  argumentsHash         String?            @map("arguments_hash") @db.VarChar(64)
+  actionType            ApprovalActionType @map("action_type")
+  requestedByAgent      String             @map("requested_by_agent") @db.VarChar(100)
+  title                 String             @db.VarChar(200)
+  description           String             @db.Text
+  actionPayloadJson     Json               @default("{}") @map("action_payload_json")
+  status                ApprovalStatus     @default(pending)
+  decisionNote          String?            @map("decision_note") @db.Text
+  decidedByUserId       String?            @map("decided_by_user_id") @db.Uuid
+  expiresAt             DateTime           @map("expires_at")
+  decidedAt             DateTime?          @map("decided_at")
+  createdAt             DateTime           @default(now()) @map("created_at")
+  updatedAt             DateTime           @updatedAt @map("updated_at")
 
-  task          SpecialistTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
-  user          User           @relation("TaskApprovalOwner", fields: [userId], references: [id], onDelete: Cascade)
-  decidedByUser User?          @relation("TaskApprovalDecider", fields: [decidedByUserId], references: [id], onDelete: SetNull)
-  workspace     Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  task                SpecialistTask?          @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  user                User                     @relation("TaskApprovalOwner", fields: [userId], references: [id], onDelete: Cascade)
+  decidedByUser       User?                    @relation("TaskApprovalDecider", fields: [decidedByUserId], references: [id], onDelete: SetNull)
+  workspace           Workspace                @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  connectorConnection ConnectorConnection?     @relation(fields: [connectorConnectionId], references: [id], onDelete: SetNull)
+  connectorTool       ConnectorTool?           @relation(fields: [connectorToolId], references: [id], onDelete: SetNull)
+  connectorExecutions ConnectorToolExecution[] @relation("ConnectorExecutionApproval")
 
   @@index([userId, workspaceId, status])
   @@index([taskId, status])
+  @@index([userId, workspaceId, connectorToolId, argumentsHash, status])
   @@index([expiresAt])
   @@map("task_approvals")
 }
@@ -1145,5 +1215,226 @@ model FileProcessingJob {
   @@index([workspaceId, userId, status])
   @@map("file_processing_jobs")
 }
+
+model ConnectorDefinition {
+  id                String            @id @default(uuid()) @db.Uuid
+  key               String            @unique @db.VarChar(80)
+  category          ConnectorCategory
+  name              String            @db.VarChar(120)
+  description       String            @db.Text
+  authTypesJson     Json              @default("[]") @map("auth_types_json")
+  defaultScopesJson Json              @default("[]") @map("default_scopes_json")
+  isEnabled         Boolean           @default(true) @map("is_enabled")
+  metadataJson      Json              @default("{}") @map("metadata_json")
+  createdAt         DateTime          @default(now()) @map("created_at")
+  updatedAt         DateTime          @updatedAt @map("updated_at")
+
+  connections ConnectorConnection[]
+
+  @@index([category, isEnabled])
+  @@map("connector_definitions")
+}
+
+model ConnectorConnection {
+  id                   String                    @id @default(uuid()) @db.Uuid
+  definitionId         String                    @map("definition_id") @db.Uuid
+  providerKey          String                    @map("provider_key") @db.VarChar(80)
+  category             ConnectorCategory
+  userId               String                    @map("user_id") @db.Uuid
+  workspaceId          String                    @map("workspace_id") @db.Uuid
+  name                 String                    @db.VarChar(160)
+  description          String?                   @db.Text
+  externalAccountId    String?                   @map("external_account_id") @db.VarChar(160)
+  externalAccountLabel String?                   @map("external_account_label") @db.VarChar(200)
+  authType             ConnectorAuthType         @map("auth_type")
+  authStatus           ConnectorAuthStatus       @default(unauthenticated) @map("auth_status")
+  connectionStatus     ConnectorConnectionStatus @default(pending_auth) @map("connection_status")
+  mcpServerUrl         String?                   @map("mcp_server_url") @db.VarChar(1000)
+  mcpTransport         String?                   @map("mcp_transport") @db.VarChar(32)
+  mcpProtocolVersion   String?                   @map("mcp_protocol_version") @db.VarChar(32)
+  mcpSessionId         String?                   @map("mcp_session_id") @db.VarChar(256)
+  mcpCapabilitiesJson  Json                      @default("{}") @map("mcp_capabilities_json")
+  configJson           Json                      @default("{}") @map("config_json")
+  scopesJson           Json                      @default("[]") @map("scopes_json")
+  managedProviderKey   String?                   @map("managed_provider_key") @db.VarChar(80)
+  rateLimitPerMinute   Int                       @default(30) @map("rate_limit_per_minute")
+  lastHealthCheckAt    DateTime?                 @map("last_health_check_at")
+  lastHealthStatus     String?                   @map("last_health_status") @db.VarChar(32)
+  lastToolSyncAt       DateTime?                 @map("last_tool_sync_at")
+  lastErrorCode        String?                   @map("last_error_code") @db.VarChar(80)
+  lastErrorMessage     String?                   @map("last_error_message") @db.Text
+  disconnectedAt       DateTime?                 @map("disconnected_at")
+  revokedAt            DateTime?                 @map("revoked_at")
+  createdAt            DateTime                  @default(now()) @map("created_at")
+  updatedAt            DateTime                  @updatedAt @map("updated_at")
+
+  definition  ConnectorDefinition       @relation(fields: [definitionId], references: [id], onDelete: Restrict)
+  user        User                      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace   Workspace                 @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  credential  ConnectorCredential?
+  oauthStates ConnectorOAuthState[]
+  tools       ConnectorTool[]
+  permissions ConnectorToolPermission[]
+  executions  ConnectorToolExecution[]
+  approvals   TaskApproval[]
+
+  @@index([userId, workspaceId, providerKey])
+  @@index([workspaceId, connectionStatus])
+  @@map("connector_connections")
+}
+
+model ConnectorCredential {
+  id               String            @id @default(uuid()) @db.Uuid
+  connectionId     String            @unique @map("connection_id") @db.Uuid
+  userId           String            @map("user_id") @db.Uuid
+  workspaceId      String            @map("workspace_id") @db.Uuid
+  authType         ConnectorAuthType @map("auth_type")
+  encryptedPayload String            @map("encrypted_payload") @db.Text
+  keyVersion       String            @default("v1") @map("key_version") @db.VarChar(16)
+  expiresAt        DateTime?         @map("expires_at")
+  lastRefreshedAt  DateTime?         @map("last_refreshed_at")
+  revokedAt        DateTime?         @map("revoked_at")
+  createdAt        DateTime          @default(now()) @map("created_at")
+  updatedAt        DateTime          @updatedAt @map("updated_at")
+
+  connection ConnectorConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  user       User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace  Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([userId, workspaceId])
+  @@map("connector_credentials")
+}
+
+model ConnectorOAuthState {
+  id                    String    @id @default(uuid()) @db.Uuid
+  connectionId          String    @map("connection_id") @db.Uuid
+  userId                String    @map("user_id") @db.Uuid
+  workspaceId           String    @map("workspace_id") @db.Uuid
+  providerKey           String    @map("provider_key") @db.VarChar(80)
+  stateHash             String    @unique @map("state_hash") @db.VarChar(64)
+  codeVerifierEncrypted String?   @map("code_verifier_encrypted") @db.Text
+  redirectUri           String    @map("redirect_uri") @db.VarChar(500)
+  scopesJson            Json      @default("[]") @map("scopes_json")
+  expiresAt             DateTime  @map("expires_at")
+  consumedAt            DateTime? @map("consumed_at")
+  createdAt             DateTime  @default(now()) @map("created_at")
+
+  connection ConnectorConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  user       User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace  Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([connectionId, expiresAt])
+  @@map("connector_oauth_states")
+}
+
+model ConnectorTool {
+  id                       String             @id @default(uuid()) @db.Uuid
+  connectionId             String             @map("connection_id") @db.Uuid
+  workspaceId              String             @map("workspace_id") @db.Uuid
+  internalToolId           String             @unique @map("internal_tool_id") @db.VarChar(180)
+  providerToolName         String             @map("provider_tool_name") @db.VarChar(140)
+  name                     String             @db.VarChar(160)
+  description              String             @db.Text
+  inputSchemaJson          Json               @default("{}") @map("input_schema_json")
+  schemaHash               String             @map("schema_hash") @db.VarChar(64)
+  schemaChangedAt          DateTime?          @map("schema_changed_at")
+  riskLevel                ConnectorRiskLevel @default(consequential_write) @map("risk_level")
+  requiredPermissionsJson  Json               @default("[]") @map("required_permissions_json")
+  requiresApprovalOverride Boolean?           @map("requires_approval_override")
+  isEnabled                Boolean            @default(false) @map("is_enabled")
+  isAvailable              Boolean            @default(true) @map("is_available")
+  isIdempotent             Boolean            @default(false) @map("is_idempotent")
+  isUntrustedMetadata      Boolean            @default(true) @map("is_untrusted_metadata")
+  metadataWarningsJson     Json               @default("[]") @map("metadata_warnings_json")
+  lastDiscoveredAt         DateTime           @default(now()) @map("last_discovered_at")
+  createdAt                DateTime           @default(now()) @map("created_at")
+  updatedAt                DateTime           @updatedAt @map("updated_at")
+
+  connection  ConnectorConnection       @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  workspace   Workspace                 @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  permissions ConnectorToolPermission[]
+  executions  ConnectorToolExecution[]
+  approvals   TaskApproval[]
+
+  @@unique([connectionId, providerToolName])
+  @@index([workspaceId, isEnabled, isAvailable])
+  @@map("connector_tools")
+}
+
+model ConnectorToolPermission {
+  id               String    @id @default(uuid()) @db.Uuid
+  workspaceId      String    @map("workspace_id") @db.Uuid
+  userId           String    @map("user_id") @db.Uuid
+  connectionId     String    @map("connection_id") @db.Uuid
+  toolId           String?   @map("tool_id") @db.Uuid
+  agentRole        String?   @map("agent_role") @db.VarChar(100)
+  specialistTaskId String?   @map("specialist_task_id") @db.Uuid
+  effect           String    @default("allow") @db.VarChar(16)
+  accessMode       String    @default("read_only") @map("access_mode") @db.VarChar(16)
+  requireApproval  Boolean?  @map("require_approval")
+  revokedAt        DateTime? @map("revoked_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  workspace      Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user           User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  connection     ConnectorConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  tool           ConnectorTool?      @relation(fields: [toolId], references: [id], onDelete: Cascade)
+  specialistTask SpecialistTask?     @relation(fields: [specialistTaskId], references: [id], onDelete: Cascade)
+
+  @@index([userId, workspaceId, connectionId, revokedAt])
+  @@index([toolId, agentRole, revokedAt])
+  @@index([specialistTaskId, revokedAt])
+  @@map("connector_tool_permissions")
+}
+
+model ConnectorToolExecution {
+  id                   String                   @id @default(uuid()) @db.Uuid
+  userId               String                   @map("user_id") @db.Uuid
+  workspaceId          String                   @map("workspace_id") @db.Uuid
+  connectionId         String                   @map("connection_id") @db.Uuid
+  toolId               String                   @map("tool_id") @db.Uuid
+  specialistTaskId     String?                  @map("specialist_task_id") @db.Uuid
+  conversationId       String?                  @map("conversation_id") @db.Uuid
+  requestedByAgent     String                   @map("requested_by_agent") @db.VarChar(100)
+  internalToolId       String                   @map("internal_tool_id") @db.VarChar(180)
+  idempotencyKey       String?                  @map("idempotency_key") @db.VarChar(160)
+  argumentsHash        String                   @map("arguments_hash") @db.VarChar(64)
+  redactedInputJson    Json                     @default("{}") @map("redacted_input_json")
+  status               ConnectorExecutionStatus @default(pending)
+  riskLevel            ConnectorRiskLevel       @map("risk_level")
+  approvalId           String?                  @map("approval_id") @db.Uuid
+  attempts             Int                      @default(0)
+  providerCalls        Int                      @default(0) @map("provider_calls")
+  durationMs           Int?                     @map("duration_ms")
+  resultJson           Json?                    @map("result_json")
+  resultTruncated      Boolean                  @default(false) @map("result_truncated")
+  errorCode            String?                  @map("error_code") @db.VarChar(80)
+  errorMessage         String?                  @map("error_message") @db.Text
+  providerCostMicroUsd Int?                     @map("provider_cost_micro_usd")
+  billedUnits          Int                      @default(0) @map("billed_units")
+  usageReservationId   String?                  @map("usage_reservation_id") @db.Uuid
+  cancelledAt          DateTime?                @map("cancelled_at")
+  startedAt            DateTime?                @map("started_at")
+  completedAt          DateTime?                @map("completed_at")
+  createdAt            DateTime                 @default(now()) @map("created_at")
+  updatedAt            DateTime                 @updatedAt @map("updated_at")
+
+  user           User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace      Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  connection     ConnectorConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  tool           ConnectorTool       @relation(fields: [toolId], references: [id], onDelete: Cascade)
+  specialistTask SpecialistTask?     @relation(fields: [specialistTaskId], references: [id], onDelete: SetNull)
+  conversation   Conversation?       @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+  approval       TaskApproval?       @relation("ConnectorExecutionApproval", fields: [approvalId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, idempotencyKey])
+  @@index([userId, workspaceId, createdAt])
+  @@index([connectionId, createdAt])
+  @@index([toolId, argumentsHash, status])
+  @@index([specialistTaskId])
+  @@map("connector_tool_executions")
+}
+
 
 

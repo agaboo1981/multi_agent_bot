@@ -11,7 +11,10 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Awaitable, Callable
 
-from multi_agent_system.core.secure_execution import SPECIALIST_TOOL_ALLOWLIST
+from multi_agent_system.core.secure_execution import (
+    DISALLOWED_SPECIALIST_TOOLS,
+    SPECIALIST_TOOL_ALLOWLIST,
+)
 from multi_agent_system.memory.database import DatabaseManager
 
 
@@ -42,13 +45,57 @@ WEB_TWIN_TOOL_ALLOWLIST: frozenset[str] = frozenset(
     }
 )
 
+_GATEWAY_MCP_TOOL_RE = re.compile(r"^mcp\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_.-]+$")
+_GATEWAY_NATIVE_TOOL_RE = re.compile(
+    r"^native\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_.-]+$"
+)
+_GATEWAY_ALIAS_TOOL_RE = re.compile(r"^gw_conn_[a-zA-Z0-9_-]+$")
 
-def is_tool_allowed_for_channel(tool_name: str, channel: str = "telegram") -> bool:
+
+def is_gateway_connector_tool(tool_name: str) -> bool:
+    """Return True only for control-plane gateway connector tool IDs (never legacy MCP/connector tools)."""
+    if not isinstance(tool_name, str):
+        return False
+    clean = tool_name.strip()
+    if not clean or clean != tool_name:
+        return False
+    if (
+        clean in DISALLOWED_SPECIALIST_TOOLS
+        or clean in SPECIALIST_TOOL_ALLOWLIST
+        or clean in WEB_TWIN_TOOL_ALLOWLIST
+    ):
+        return False
+    if ".." in clean or "/" in clean or "\\" in clean:
+        return False
+    return bool(
+        _GATEWAY_MCP_TOOL_RE.fullmatch(clean)
+        or _GATEWAY_NATIVE_TOOL_RE.fullmatch(clean)
+        or _GATEWAY_ALIAS_TOOL_RE.fullmatch(clean)
+    )
+
+
+def is_tool_allowed_for_channel(
+    tool_name: str,
+    channel: str = "telegram",
+    allowed_tools: frozenset[str] | set[str] | None = None,
+) -> bool:
     """Enforce strict tool allowlists on web-channel and specialist_web requests."""
     if channel == "web":
-        return tool_name in WEB_TWIN_TOOL_ALLOWLIST
+        if tool_name in WEB_TWIN_TOOL_ALLOWLIST:
+            return True
+        return (
+            is_gateway_connector_tool(tool_name)
+            and allowed_tools is not None
+            and tool_name in allowed_tools
+        )
     if channel == "specialist_web":
-        return tool_name in SPECIALIST_TOOL_ALLOWLIST
+        if tool_name in SPECIALIST_TOOL_ALLOWLIST:
+            return True
+        return (
+            is_gateway_connector_tool(tool_name)
+            and allowed_tools is not None
+            and tool_name in allowed_tools
+        )
     return True
 
 # Commands and shell patterns that must NEVER execute

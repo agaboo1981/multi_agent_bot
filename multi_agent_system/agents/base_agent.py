@@ -11,9 +11,16 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Literal
 
+from multi_agent_system.core.connector_tools import (
+    ConnectorGatewayError,
+    build_connector_tool_bindings,
+    should_enable_connector_tools_for_message,
+)
 from multi_agent_system.core.model_gateway import BudgetExceededError, ModelGateway
 from multi_agent_system.core.permissions import (
+    WEB_TWIN_TOOL_ALLOWLIST,
     PermissionManager,
+    is_gateway_connector_tool,
     is_tool_allowed_for_channel,
 )
 from multi_agent_system.core.secure_execution import (
@@ -161,6 +168,10 @@ class ExecutionContext:
     max_token_budget: int | None = None
     model_usage_events: list[dict[str, Any]] = field(default_factory=list)
     project_id: str | None = None
+    conversation_id: str | None = None
+    extra_tool_bindings: dict[str, ToolBinding] = field(default_factory=dict)
+    connector_approval_id: str | None = None
+    connector_approval_ids: dict[str, str] = field(default_factory=dict)
 
 
 class BaseAgent:
@@ -182,6 +193,7 @@ class BaseAgent:
         tool_registry: dict[str, ToolBinding],
         cortex_memory: CortexMemoryEngine | None = None,
         twin_context_client: Any | None = None,
+        connector_gateway_client: Any | None = None,
     ) -> None:
         self.gateway = gateway
         self.memory = memory
@@ -191,22 +203,40 @@ class BaseAgent:
         self.tool_registry = tool_registry
         self.cortex = cortex_memory
         self.twin_context_client = twin_context_client
+        self.connector_gateway_client = connector_gateway_client
 
     def get_tool_definitions(
         self,
         channel: str = "telegram",
         allowed_tools: frozenset[str] | None = None,
+        extra_tool_bindings: dict[str, ToolBinding] | None = None,
     ) -> list[ToolDefinition]:
         """Return only the tools explicitly permitted for this agent, channel, and override allowlist."""
+        extra = extra_tool_bindings or {}
         defs: list[ToolDefinition] = []
+        seen: set[str] = set()
         for tool_name in sorted(self.permitted_tool_names):
             if allowed_tools is not None and tool_name not in allowed_tools:
                 continue
-            if not is_tool_allowed_for_channel(tool_name, channel):
+            if not is_tool_allowed_for_channel(tool_name, channel, allowed_tools):
                 continue
-            binding = self.tool_registry.get(tool_name)
+            binding = extra.get(tool_name) or self.tool_registry.get(tool_name)
             if binding is not None:
                 defs.append(binding.definition)
+                seen.add(tool_name)
+        for tool_name in sorted(extra.keys()):
+            if tool_name in seen:
+                continue
+            if not is_gateway_connector_tool(tool_name):
+                continue
+            if allowed_tools is None or tool_name not in allowed_tools:
+                continue
+            if not is_tool_allowed_for_channel(tool_name, channel, allowed_tools):
+                continue
+            binding = extra.get(tool_name)
+            if binding is not None:
+                defs.append(binding.definition)
+                seen.add(tool_name)
         return defs
 
     def build_system_prompt(
@@ -393,6 +423,69 @@ class BaseAgent:
                     tool_audit_log=list(ctx.tool_audit_log),
                 )
 
+        connector_notices: list[str] = []
+        if (
+            ctx.channel == "web"
+            and ctx.twin_user_id
+            and ctx.workspace_id
+            and self.connector_gateway_client is not None
+            and should_enable_connector_tools_for_message(instruction)
+        ):
+            try:
+                list_fn = self.connector_gateway_client.list_available_tools
+                list_kwargs: dict[str, Any] = {}
+                try:
+                    sig = inspect.signature(list_fn)
+                    params = sig.parameters
+                    accepts_var_kw = any(
+                        p.kind == inspect.Parameter.VAR_KEYWORD
+                        for p in params.values()
+                    )
+                    if accepts_var_kw or "task_id" in params:
+                        list_kwargs["task_id"] = None
+                except (TypeError, ValueError):
+                    pass
+                raw_tools = await list_fn(
+                    ctx.twin_user_id,
+                    ctx.workspace_id,
+                    "user_twin",
+                    **list_kwargs,
+                )
+                if raw_tools:
+                    fetched_bindings = build_connector_tool_bindings(
+                        self.connector_gateway_client,
+                        raw_tools,
+                        agent_role="user_twin",
+                        user_id=ctx.twin_user_id,
+                        workspace_id=ctx.workspace_id,
+                        task_id=None,
+                        conversation_id=ctx.conversation_id,
+                        include_task_id=False,
+                    )
+                    if fetched_bindings:
+                        ctx.extra_tool_bindings.update(fetched_bindings)
+                        base_allowed = (
+                            set(ctx.allowed_tools)
+                            if ctx.allowed_tools is not None
+                            else set(WEB_TWIN_TOOL_ALLOWLIST)
+                        )
+                        ctx.allowed_tools = frozenset(
+                            base_allowed | set(fetched_bindings.keys())
+                        )
+            except asyncio.CancelledError:
+                raise
+            except (ConnectorGatewayError, Exception) as exc:
+                safe_err = redact_sensitive_text(str(exc))
+                if getattr(self.gateway, "secrets", None) is not None:
+                    safe_err = self.gateway.secrets.redact(safe_err)
+                logger.warning(
+                    "Connector discovery unavailable for user=%s ws=%s: %s",
+                    ctx.twin_user_id,
+                    ctx.workspace_id,
+                    safe_err,
+                )
+                connector_notices.append(f"Connector tools unavailable: {safe_err}")
+
         cfg = self.gateway.get_agent_config(self.name)
         raw_steps = ctx.max_steps_override if ctx.max_steps_override is not None else cfg.max_steps
         max_steps = max(1, int(raw_steps))
@@ -405,6 +498,7 @@ class BaseAgent:
         tools = self.get_tool_definitions(
             channel=ctx.channel,
             allowed_tools=ctx.allowed_tools,
+            extra_tool_bindings=ctx.extra_tool_bindings,
         )
 
         if record_conversation:
@@ -417,7 +511,7 @@ class BaseAgent:
             )
 
         cumulative_usage = TokenUsage()
-        fallback_notices: list[str] = []
+        fallback_notices: list[str] = list(connector_notices)
         final_text = ""
         secret_vals = list(getattr(getattr(self.gateway, "secrets", None), "_protected_values", ()) or ())
 
@@ -518,11 +612,26 @@ class BaseAgent:
                     t_start = time.monotonic()
                     allowed = False
                     status = "blocked"
-                    if not is_tool_allowed_for_channel(tc.name, ctx.channel):
+                    is_extra_gateway_tool = (
+                        tc.name in ctx.extra_tool_bindings
+                        and is_gateway_connector_tool(tc.name)
+                        and ctx.allowed_tools is not None
+                        and tc.name in ctx.allowed_tools
+                    )
+                    binding = (
+                        ctx.extra_tool_bindings.get(tc.name)
+                        or self.tool_registry.get(tc.name)
+                    )
+                    if not is_tool_allowed_for_channel(
+                        tc.name, ctx.channel, ctx.allowed_tools
+                    ):
                         tool_output = (
                             f"ERROR: Tool '{tc.name}' is not permitted on channel '{ctx.channel}'."
                         )
-                    elif tc.name not in self.permitted_tool_names:
+                    elif (
+                        tc.name not in self.permitted_tool_names
+                        and not is_extra_gateway_tool
+                    ):
                         tool_output = (
                             f"ERROR: Tool '{tc.name}' is not permitted for agent '{self.name}'."
                         )
@@ -530,7 +639,7 @@ class BaseAgent:
                         tool_output = (
                             f"ERROR: Tool '{tc.name}' is not permitted in execution context for '{self.name}'."
                         )
-                    elif tc.name not in self.tool_registry:
+                    elif binding is None:
                         tool_output = f"ERROR: Unknown tool '{tc.name}'."
                     else:
                         args_ok, args_reason = validate_tool_arguments(tc.name, tc.arguments, ctx)
@@ -541,7 +650,7 @@ class BaseAgent:
                         else:
                             allowed = True
                             try:
-                                tool_output = await self.tool_registry[tc.name].handler(
+                                tool_output = await binding.handler(
                                     tc.arguments, ctx
                                 )
                                 status = "ok"

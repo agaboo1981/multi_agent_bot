@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import re
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
@@ -139,3 +141,63 @@ class BaseProvider(ABC):
         )
         if resp.content:
             yield resp.content
+
+
+def build_provider_tool_name_maps(
+    tools: list[ToolDefinition] | None,
+    messages: list[LLMMessage] | None = None,
+    *,
+    allow_dots: bool = False,
+    max_len: int = 64,
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Map dotted/long tool names (e.g. mcp.<conn>.<tool>) to wire-safe names and back."""
+    pattern = re.compile(
+        r"^[a-zA-Z_][a-zA-Z0-9_.-]{0,63}$"
+        if allow_dots
+        else r"^[a-zA-Z0-9_-]{1,64}$"
+    )
+    all_names: list[str] = []
+    for t in tools or []:
+        if t.name not in all_names:
+            all_names.append(t.name)
+    for m in messages or []:
+        for tc in m.tool_calls or []:
+            if tc.name not in all_names:
+                all_names.append(tc.name)
+        if m.role == "tool" and m.name and m.name not in all_names:
+            all_names.append(m.name)
+
+    if not all_names or all(len(n) <= max_len and pattern.fullmatch(n) for n in all_names):
+        return {}, {}
+
+    to_wire: dict[str, str] = {}
+    from_wire: dict[str, str] = {}
+    used_wire: set[str] = set()
+
+    for name in all_names:
+        if len(name) <= max_len and pattern.fullmatch(name):
+            to_wire[name] = name
+            from_wire[name] = name
+            used_wire.add(name)
+
+    clean_re = re.compile(r"[^a-zA-Z0-9_.-]+" if allow_dots else r"[^a-zA-Z0-9_-]+")
+    for name in all_names:
+        if name in to_wire:
+            continue
+        base = clean_re.sub("_", name).strip("_.")
+        if not base or not re.match(r"^[a-zA-Z_]", base):
+            base = f"t_{base}" if base else "tool"
+        digest = hashlib.sha256(name.encode("utf-8")).hexdigest()[:6]
+        prefix_len = max(1, max_len - len(digest) - 1)
+        candidate = f"{base[:prefix_len]}_{digest}"
+        idx = 2
+        while candidate in used_wire:
+            suffix = f"_{digest}_{idx}"
+            candidate = f"{base[: max(1, max_len - len(suffix))]}{suffix}"
+            idx += 1
+        to_wire[name] = candidate
+        from_wire[candidate] = name
+        used_wire.add(candidate)
+
+    return to_wire, from_wire
+

@@ -61,6 +61,16 @@ async function start(): Promise<void> {
     storage,
     fileMaxUploadBytes: env.FILE_MAX_UPLOAD_BYTES,
     fileSignedUrlTtlSeconds: env.FILE_SIGNED_URL_TTL_SECONDS,
+    connectorRuntime: {
+      encryptionKey: env.CONNECTOR_ENCRYPTION_KEY,
+      defaultRedirectBaseUrl: env.CONNECTOR_OAUTH_REDIRECT_BASE_URL,
+      networkPolicy: {
+        allowPrivateUrls: env.MCP_ALLOW_PRIVATE_URLS,
+        allowHttpUrls: env.MCP_ALLOW_PRIVATE_URLS,
+        timeoutMs: env.MCP_REQUEST_TIMEOUT_MS,
+        maxResponseBytes: env.MCP_MAX_RESPONSE_BYTES,
+      },
+    },
     paymentProviders,
     defaultPaymentProvider: env.DEFAULT_PAYMENT_PROVIDER,
     corsOrigins: env.CORS_ORIGINS,

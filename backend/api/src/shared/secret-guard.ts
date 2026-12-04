@@ -1,5 +1,5 @@
 const SECRET_PATTERNS: RegExp[] = [
-  /-----BEGIN [^-]+-----/,
+  /-----BEGIN [^-\r\n]{1,64}-----/,
   /\bsk-or-v1-[A-Za-z0-9_.-]{8,}\b/,
   /\bsk-ant-[A-Za-z0-9_.-]{8,}\b/,
   /\bgithub_pat_[A-Za-z0-9_.-]{8,}\b/,
@@ -25,17 +25,21 @@ export function redactSensitiveText(text: string): string {
   let out = text;
 
   // Full private key blocks and standalone PEM headers
-  out = out.replace(
-    /-----BEGIN [^-]+-----[\s\S]*?-----END [^-]+-----/g,
-    "[REDACTED]"
-  );
-  out = out.replace(/-----BEGIN [^-]+-----/g, "[REDACTED]");
+  if (out.includes("-----BEGIN ")) {
+    out = out.replace(
+      /-----BEGIN [^-\r\n]{1,64}-----[\s\S]*?-----END [^-\r\n]{1,64}-----/g,
+      "[REDACTED]"
+    );
+    out = out.replace(/-----BEGIN [^-\r\n]{1,64}-----/g, "[REDACTED]");
+  }
 
   // URLs with embedded credentials (e.g. postgres://user:pass@host, redis://:pass@host)
-  out = out.replace(
-    /([a-z][a-z0-9+.-]*:\/\/)([^/\s:@]*):([^@\s/]+)@/gi,
-    "$1[REDACTED]@"
-  );
+  if (out.includes("://") && out.includes("@")) {
+    out = out.replace(
+      /\b([a-z][a-z0-9+.-]{0,20}:\/\/)([^/\s:@]{0,128}):([^@\s/]{1,256})@/gi,
+      "$1[REDACTED]@"
+    );
+  }
 
   // Known provider API keys and webhook secrets
   out = out.replace(/\bsk-or-v1-[A-Za-z0-9_.-]{6,}\b/g, "[REDACTED]");

@@ -21,6 +21,8 @@ import {
 import { registerBillingRoutes } from "./modules/billing/billing.routes.js";
 import type { PaymentProviderName } from "./modules/billing/payments/payment-provider.interface.js";
 import type { PaymentProviderRegistry } from "./modules/billing/payments/payments.service.js";
+import { registerConnectorRoutes } from "./modules/connectors/connectors.routes.js";
+import type { ConnectorRuntimeOptions } from "./modules/connectors/connectors.service.js";
 import { registerConversationRoutes } from "./modules/conversations/conversations.routes.js";
 import { registerFileRoutes } from "./modules/files/files.routes.js";
 import type { FileProcessingJobData } from "./modules/files/file-processing.queue.js";
@@ -76,6 +78,7 @@ export interface BuildAppOptions {
   storage?: ObjectStorage;
   fileMaxUploadBytes?: number;
   fileSignedUrlTtlSeconds?: number;
+  connectorRuntime?: ConnectorRuntimeOptions;
   corsOrigins?: string[];
   clerkWebhookSigningSecret?: string;
   clerkWebhookVerifier?: WebhookVerifier;
@@ -272,7 +275,9 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     fileConfig,
     options.fileProcessingQueue
   );
-  registerInternalRoutes(app, prisma, authenticateInternal);
+  const connectorRuntime: ConnectorRuntimeOptions = options.connectorRuntime ?? {};
+  registerConnectorRoutes(app, prisma, authenticate, connectorRuntime);
+  registerInternalRoutes(app, prisma, authenticateInternal, connectorRuntime);
 
   return app;
 }

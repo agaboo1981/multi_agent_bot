@@ -148,6 +148,7 @@ def create_internal_app(orchestrator: Orchestrator, secret: str) -> FastAPI:
             "channel": "web",
             "model_policy": policy_dict,
             "project_id": payload.project_id,
+            "conversation_id": payload.conversation_id,
         }
         try:
             sig = inspect.signature(orchestrator.execute_task)
@@ -156,7 +157,7 @@ def create_internal_app(orchestrator: Orchestrator, secret: str) -> FastAPI:
                 p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
             )
             if not accepts_var_kw:
-                for optional_key in ("model_policy", "project_id"):
+                for optional_key in ("model_policy", "project_id", "conversation_id"):
                     if optional_key not in params:
                         exec_kwargs.pop(optional_key, None)
         except (TypeError, ValueError):

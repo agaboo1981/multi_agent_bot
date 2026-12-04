@@ -28,6 +28,7 @@ class DynamicAgent(BaseAgent):
         tool_registry: dict[str, ToolBinding],
         cortex_memory: CortexMemoryEngine | None = None,
         twin_context_client: Any | None = None,
+        connector_gateway_client: Any | None = None,
     ) -> None:
         super().__init__(
             gateway=gateway,
@@ -38,6 +39,7 @@ class DynamicAgent(BaseAgent):
             tool_registry=tool_registry,
             cortex_memory=cortex_memory,
             twin_context_client=twin_context_client,
+            connector_gateway_client=connector_gateway_client,
         )
         self.spec = spec
         self.name = spec.agent_id

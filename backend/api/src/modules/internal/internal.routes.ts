@@ -5,6 +5,13 @@ import { AppError } from "../../shared/errors.js";
 import { getOnboardingState } from "../onboarding/onboarding.service.js";
 import { getStructuredProfile } from "../profile/profile.service.js";
 import { buildProjectContext } from "../projects/projects.service.js";
+import {
+  internalExecuteToolSchema,
+  internalToolsQuerySchema,
+} from "../connectors/connectors.schemas.js";
+import type { ConnectorRuntimeOptions } from "../connectors/connectors.service.js";
+import { executeConnectorTool } from "../connectors/gateway.service.js";
+import { listAuthorizedToolsForAgent } from "../connectors/permissions.service.js";
 import { serializeMemoryItem } from "../memory/memory.service.js";
 
 const paramsSchema = z.object({
@@ -25,7 +32,8 @@ const projectContextParamsSchema = z.object({
 export function registerInternalRoutes(
   app: FastifyInstance,
   prisma: PrismaClient,
-  authenticateInternal: preHandlerHookHandler
+  authenticateInternal: preHandlerHookHandler,
+  runtime: ConnectorRuntimeOptions = {}
 ): void {
   app.get(
     "/internal/v1/users/:userId/twin-context",
@@ -151,4 +159,48 @@ export function registerInternalRoutes(
       return { userId, workspaceId, projectContext, ...projectContext };
     }
   );
+
+  app.get(
+    "/internal/v1/users/:userId/connectors/tools",
+    { preHandler: authenticateInternal },
+    async (request) => {
+      const { userId } = paramsSchema.parse(request.params);
+      const { workspaceId, agentRole, taskId } = internalToolsQuerySchema.parse(
+        request.query ?? {}
+      );
+
+      const membership = await prisma.workspaceMembership.findFirst({
+        where: { userId, workspaceId, status: "active", user: { status: "active" } },
+        select: { id: true },
+      });
+      if (!membership) {
+        throw new AppError(403, "forbidden", "Active user workspace membership not found.");
+      }
+
+      const tools = await listAuthorizedToolsForAgent(prisma, {
+        userId,
+        workspaceId,
+        agentRole,
+        taskId: taskId ?? null,
+      });
+      return { tools };
+    }
+  );
+
+  app.post(
+    "/internal/v1/users/:userId/connectors/tools/execute",
+    { preHandler: authenticateInternal },
+    async (request) => {
+      const { userId } = paramsSchema.parse(request.params);
+      const body = internalExecuteToolSchema.parse(request.body ?? {});
+
+      return executeConnectorTool(
+        prisma,
+        { userId, workspaceId: body.workspaceId },
+        body,
+        runtime
+      );
+    }
+  );
 }
+

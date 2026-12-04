@@ -258,18 +258,24 @@ class OpenAICompatibleProvider(BaseProvider):
         temperature: float = 0.2,
         timeout: float = 60.0,
     ) -> LLMResponse:
+        from multi_agent_system.providers.base import build_provider_tool_name_maps
         from multi_agent_system.providers.openrouter import OpenRouterProvider
 
         client = self._build_client(timeout=timeout)
         target_model = model or self._default_model
+        to_wire, from_wire = build_provider_tool_name_maps(
+            tools, messages, allow_dots=False, max_len=64
+        )
         try:
             kwargs: dict[str, Any] = {
                 "model": target_model,
-                "messages": OpenRouterProvider._convert_messages(messages, system_prompt),
+                "messages": OpenRouterProvider._convert_messages(
+                    messages, system_prompt, tool_name_map=to_wire
+                ),
                 "max_tokens": max_output_tokens,
                 "temperature": temperature,
             }
-            conv_tools = OpenRouterProvider._convert_tools(tools)
+            conv_tools = OpenRouterProvider._convert_tools(tools, tool_name_map=to_wire)
             if conv_tools:
                 kwargs["tools"] = conv_tools
                 kwargs["tool_choice"] = "auto"
@@ -284,10 +290,11 @@ class OpenAICompatibleProvider(BaseProvider):
                     parsed_args = json.loads(raw_args) if isinstance(raw_args, str) else dict(raw_args)
                 except json.JSONDecodeError:
                     parsed_args = {"_raw": raw_args}
+                raw_name = tc.function.name
                 tool_calls.append(
                     ToolCall(
                         id=tc.id or f"call_{uuid.uuid4().hex[:8]}",
-                        name=tc.function.name,
+                        name=from_wire.get(raw_name, raw_name),
                         arguments=parsed_args,
                     )
                 )

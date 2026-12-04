@@ -15,6 +15,7 @@ from multi_agent_system.providers.base import (
     TokenUsage,
     ToolCall,
     ToolDefinition,
+    build_provider_tool_name_maps,
 )
 
 
@@ -82,8 +83,11 @@ class OpenRouterProvider(BaseProvider):
 
     @staticmethod
     def _convert_messages(
-        messages: list[LLMMessage], system_prompt: str
+        messages: list[LLMMessage],
+        system_prompt: str,
+        tool_name_map: dict[str, str] | None = None,
     ) -> list[dict[str, Any]]:
+        name_map = tool_name_map or {}
         payload: list[dict[str, Any]] = []
         if system_prompt:
             payload.append({"role": "system", "content": system_prompt})
@@ -106,7 +110,7 @@ class OpenRouterProvider(BaseProvider):
                                 "id": tc.id,
                                 "type": "function",
                                 "function": {
-                                    "name": tc.name,
+                                    "name": name_map.get(tc.name, tc.name),
                                     "arguments": json.dumps(tc.arguments),
                                 },
                             }
@@ -119,14 +123,18 @@ class OpenRouterProvider(BaseProvider):
         return payload
 
     @staticmethod
-    def _convert_tools(tools: list[ToolDefinition] | None) -> list[dict[str, Any]] | None:
+    def _convert_tools(
+        tools: list[ToolDefinition] | None,
+        tool_name_map: dict[str, str] | None = None,
+    ) -> list[dict[str, Any]] | None:
         if not tools:
             return None
+        name_map = tool_name_map or {}
         return [
             {
                 "type": "function",
                 "function": {
-                    "name": t.name,
+                    "name": name_map.get(t.name, t.name),
                     "description": t.description,
                     "parameters": t.parameters_schema,
                 },
@@ -145,14 +153,19 @@ class OpenRouterProvider(BaseProvider):
         timeout: float = 60.0,
     ) -> LLMResponse:
         client = self._build_client(timeout=timeout)
+        to_wire, from_wire = build_provider_tool_name_maps(
+            tools, messages, allow_dots=False, max_len=64
+        )
         try:
             kwargs: dict[str, Any] = {
                 "model": model,
-                "messages": self._convert_messages(messages, system_prompt),
+                "messages": self._convert_messages(
+                    messages, system_prompt, tool_name_map=to_wire
+                ),
                 "max_tokens": max_output_tokens,
                 "temperature": temperature,
             }
-            converted_tools = self._convert_tools(tools)
+            converted_tools = self._convert_tools(tools, tool_name_map=to_wire)
             if converted_tools:
                 kwargs["tools"] = converted_tools
                 kwargs["tool_choice"] = "auto"
@@ -171,10 +184,11 @@ class OpenRouterProvider(BaseProvider):
                     )
                 except json.JSONDecodeError:
                     parsed_args = {"_raw": raw_args}
+                raw_name = tc.function.name
                 tool_calls.append(
                     ToolCall(
                         id=tc.id or f"call_{uuid.uuid4().hex[:8]}",
-                        name=tc.function.name,
+                        name=from_wire.get(raw_name, raw_name),
                         arguments=parsed_args,
                     )
                 )

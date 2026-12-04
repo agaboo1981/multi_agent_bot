@@ -15,6 +15,7 @@ from multi_agent_system.providers.base import (
     TokenUsage,
     ToolCall,
     ToolDefinition,
+    build_provider_tool_name_maps,
 )
 
 
@@ -67,7 +68,11 @@ class CaffeineProvider(BaseProvider):
             return False, f"Compatibility/Auth check failed: {exc}"
 
     @staticmethod
-    def _convert_messages(messages: list[LLMMessage]) -> list[dict[str, Any]]:
+    def _convert_messages(
+        messages: list[LLMMessage],
+        tool_name_map: dict[str, str] | None = None,
+    ) -> list[dict[str, Any]]:
+        name_map = tool_name_map or {}
         converted: list[dict[str, Any]] = []
         for msg in messages:
             if msg.role == "system":
@@ -94,7 +99,7 @@ class CaffeineProvider(BaseProvider):
                         {
                             "type": "tool_use",
                             "id": tc.id,
-                            "name": tc.name,
+                            "name": name_map.get(tc.name, tc.name),
                             "input": tc.arguments,
                         }
                     )
@@ -104,12 +109,16 @@ class CaffeineProvider(BaseProvider):
         return converted
 
     @staticmethod
-    def _convert_tools(tools: list[ToolDefinition] | None) -> list[dict[str, Any]] | None:
+    def _convert_tools(
+        tools: list[ToolDefinition] | None,
+        tool_name_map: dict[str, str] | None = None,
+    ) -> list[dict[str, Any]] | None:
         if not tools:
             return None
+        name_map = tool_name_map or {}
         return [
             {
-                "name": t.name,
+                "name": name_map.get(t.name, t.name),
                 "description": t.description,
                 "input_schema": t.parameters_schema,
             }
@@ -128,17 +137,20 @@ class CaffeineProvider(BaseProvider):
     ) -> LLMResponse:
         client = self._build_client(timeout=timeout)
         target_model = model or self._default_model
+        to_wire, from_wire = build_provider_tool_name_maps(
+            tools, messages, allow_dots=False, max_len=64
+        )
         try:
             kwargs: dict[str, Any] = {
                 "model": target_model,
-                "messages": self._convert_messages(messages),
+                "messages": self._convert_messages(messages, tool_name_map=to_wire),
                 "max_tokens": max_output_tokens,
             }
             if "temperature" in inspect.signature(client.messages.create).parameters:
                 kwargs["temperature"] = temperature
             if system_prompt:
                 kwargs["system"] = system_prompt
-            converted_tools = self._convert_tools(tools)
+            converted_tools = self._convert_tools(tools, tool_name_map=to_wire)
             if converted_tools:
                 kwargs["tools"] = converted_tools
 
@@ -157,10 +169,11 @@ class CaffeineProvider(BaseProvider):
                             raw_input = json.loads(raw_input)
                         except json.JSONDecodeError:
                             raw_input = {"_raw": raw_input}
+                    raw_name = getattr(block, "name", "")
                     tool_calls.append(
                         ToolCall(
                             id=getattr(block, "id", None) or f"caf_{uuid.uuid4().hex[:8]}",
-                            name=getattr(block, "name", ""),
+                            name=from_wire.get(raw_name, raw_name),
                             arguments=dict(raw_input),
                         )
                     )

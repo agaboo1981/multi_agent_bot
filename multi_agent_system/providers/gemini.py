@@ -15,6 +15,7 @@ from multi_agent_system.providers.base import (
     TokenUsage,
     ToolCall,
     ToolDefinition,
+    build_provider_tool_name_maps,
 )
 
 
@@ -94,20 +95,25 @@ class GeminiProvider(BaseProvider):
         return self._discovered_models[0]
 
     @staticmethod
-    def _build_contents(messages: list[LLMMessage]) -> list[Any]:
+    def _build_contents(
+        messages: list[LLMMessage],
+        tool_name_map: dict[str, str] | None = None,
+    ) -> list[Any]:
         from google.genai import types
 
+        name_map = tool_name_map or {}
         contents: list[Any] = []
         for msg in messages:
             if msg.role == "system":
                 continue
             if msg.role == "tool":
+                t_name = msg.name or "tool"
                 contents.append(
                     types.Content(
                         role="user",
                         parts=[
                             types.Part.from_function_response(
-                                name=msg.name or "tool",
+                                name=name_map.get(t_name, t_name),
                                 response={"result": msg.content},
                             )
                         ],
@@ -119,7 +125,10 @@ class GeminiProvider(BaseProvider):
                     parts.append(types.Part.from_text(text=msg.content))
                 for tc in msg.tool_calls:
                     parts.append(
-                        types.Part.from_function_call(name=tc.name, args=tc.arguments)
+                        types.Part.from_function_call(
+                            name=name_map.get(tc.name, tc.name),
+                            args=tc.arguments,
+                        )
                     )
                 if parts:
                     contents.append(types.Content(role="model", parts=parts))
@@ -133,16 +142,20 @@ class GeminiProvider(BaseProvider):
         return contents
 
     @staticmethod
-    def _build_tools(tools: list[ToolDefinition] | None) -> list[Any] | None:
+    def _build_tools(
+        tools: list[ToolDefinition] | None,
+        tool_name_map: dict[str, str] | None = None,
+    ) -> list[Any] | None:
         if not tools:
             return None
         from google.genai import types
 
+        name_map = tool_name_map or {}
         declarations = []
         for t in tools:
             declarations.append(
                 types.FunctionDeclaration(
-                    name=t.name,
+                    name=name_map.get(t.name, t.name),
                     description=t.description,
                     parameters_json_schema=t.parameters_schema,
                 )
@@ -163,8 +176,11 @@ class GeminiProvider(BaseProvider):
 
         client = self._build_client()
         resolved_model = await self.resolve_model(model)
-        contents = self._build_contents(messages)
-        tool_objs = self._build_tools(tools)
+        to_wire, from_wire = build_provider_tool_name_maps(
+            tools, messages, allow_dots=True, max_len=64
+        )
+        contents = self._build_contents(messages, tool_name_map=to_wire)
+        tool_objs = self._build_tools(tools, tool_name_map=to_wire)
 
         config = types.GenerateContentConfig(
             system_instruction=system_prompt or None,
@@ -197,10 +213,11 @@ class GeminiProvider(BaseProvider):
                         args = getattr(fc, "args", {}) or {}
                         if not isinstance(args, dict):
                             args = json.loads(json.dumps(args, default=str))
+                        raw_name = fc.name
                         tool_calls.append(
                             ToolCall(
                                 id=f"gemini_{uuid.uuid4().hex[:8]}",
-                                name=fc.name,
+                                name=from_wire.get(raw_name, raw_name),
                                 arguments=dict(args),
                             )
                         )

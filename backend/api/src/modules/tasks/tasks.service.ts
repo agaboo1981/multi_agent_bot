@@ -69,6 +69,10 @@ export function serializeApproval(approval: TaskApproval) {
     taskId: approval.taskId,
     userId: approval.userId,
     workspaceId: approval.workspaceId,
+    connectorConnectionId: approval.connectorConnectionId,
+    connectorToolId: approval.connectorToolId,
+    connectorExecutionId: approval.connectorExecutionId,
+    argumentsHash: approval.argumentsHash,
     actionType: approval.actionType,
     requestedByAgent: approval.requestedByAgent,
     title: approval.title,
@@ -427,51 +431,78 @@ export async function expireOverdueApprovals(
         return false;
       }
 
-      const remainingPending = await tx.taskApproval.count({
-        where: {
-          taskId: item.taskId,
-          status: "pending",
-          expiresAt: { gt: now },
-        },
-      });
-
-      if (remainingPending === 0) {
-        const failedTask = await tx.specialistTask.updateMany({
+      if (item.connectorExecutionId) {
+        const expiredExec = await tx.connectorToolExecution.updateMany({
           where: {
-            id: item.taskId,
-            status: "waiting_for_approval",
+            id: item.connectorExecutionId,
+            userId: item.userId,
+            workspaceId: item.workspaceId,
+            status: { in: ["pending", "waiting_for_approval"] },
           },
           data: {
-            status: "failed",
+            status: "cancelled",
             errorCode: "approval_expired",
             errorMessage: "Approval request expired before a decision was recorded.",
             completedAt: now,
           },
         });
+        if (expiredExec.count > 0) {
+          await releaseUsageReservationByReference(
+            tx,
+            "connector_tool",
+            item.connectorExecutionId,
+            "approval_expired"
+          );
+        }
+      }
 
-        if (failedTask.count > 0) {
-          await tx.taskEvent.create({
+      if (item.taskId) {
+        const remainingPending = await tx.taskApproval.count({
+          where: {
+            taskId: item.taskId,
+            status: "pending",
+            expiresAt: { gt: now },
+          },
+        });
+
+        if (remainingPending === 0) {
+          const failedTask = await tx.specialistTask.updateMany({
+            where: {
+              id: item.taskId,
+              status: "waiting_for_approval",
+            },
             data: {
-              taskId: item.taskId,
-              userId: item.userId,
-              workspaceId: item.workspaceId,
-              eventType: "approval_expired",
-              actor: "system",
-              fromStatus: "waiting_for_approval",
-              toStatus: "failed",
-              detailsJson: {
-                approvalId: item.id,
-                actionType: item.actionType,
-              },
+              status: "failed",
+              errorCode: "approval_expired",
+              errorMessage: "Approval request expired before a decision was recorded.",
+              completedAt: now,
             },
           });
 
-          await releaseUsageReservationByReference(
-            tx,
-            "specialist_task",
-            item.taskId,
-            "approval_expired"
-          );
+          if (failedTask.count > 0) {
+            await tx.taskEvent.create({
+              data: {
+                taskId: item.taskId,
+                userId: item.userId,
+                workspaceId: item.workspaceId,
+                eventType: "approval_expired",
+                actor: "system",
+                fromStatus: "waiting_for_approval",
+                toStatus: "failed",
+                detailsJson: {
+                  approvalId: item.id,
+                  actionType: item.actionType,
+                },
+              },
+            });
+
+            await releaseUsageReservationByReference(
+              tx,
+              "specialist_task",
+              item.taskId,
+              "approval_expired"
+            );
+          }
         }
       }
 
@@ -815,44 +846,71 @@ export async function resolveApproval(
         });
       }
 
-      const failedTask = await tx.specialistTask.updateMany({
-        where: {
-          id: approval.taskId,
-          userId: auth.userId,
-          workspaceId: auth.workspaceId,
-          status: "waiting_for_approval",
-        },
-        data: {
-          status: "failed",
-          errorCode: "approval_expired",
-          errorMessage: "Approval request expired before decision.",
-          completedAt: now,
-        },
-      });
-
-      if (failedTask.count > 0) {
-        await tx.taskEvent.create({
+      if (approval.connectorExecutionId) {
+        const expiredExec = await tx.connectorToolExecution.updateMany({
+          where: {
+            id: approval.connectorExecutionId,
+            userId: approval.userId,
+            workspaceId: approval.workspaceId,
+            status: { in: ["pending", "waiting_for_approval"] },
+          },
           data: {
-            taskId: approval.taskId,
+            status: "cancelled",
+            errorCode: "approval_expired",
+            errorMessage: "Approval request expired before decision.",
+            completedAt: now,
+          },
+        });
+        if (expiredExec.count > 0) {
+          await releaseUsageReservationByReference(
+            tx,
+            "connector_tool",
+            approval.connectorExecutionId,
+            "approval_expired"
+          );
+        }
+      }
+
+      if (approval.taskId) {
+        const failedTask = await tx.specialistTask.updateMany({
+          where: {
+            id: approval.taskId,
             userId: auth.userId,
             workspaceId: auth.workspaceId,
-            eventType: "approval_expired",
-            actor: "system",
-            fromStatus: "waiting_for_approval",
-            toStatus: "failed",
-            detailsJson: {
-              approvalId: approval.id,
-              actionType: approval.actionType,
-            },
+            status: "waiting_for_approval",
+          },
+          data: {
+            status: "failed",
+            errorCode: "approval_expired",
+            errorMessage: "Approval request expired before decision.",
+            completedAt: now,
           },
         });
 
-        await releaseUsageReservationByReference(
-          tx,
-          "specialist_task",
-          approval.taskId,
-          "approval_expired"
-        );
+        if (failedTask.count > 0) {
+          await tx.taskEvent.create({
+            data: {
+              taskId: approval.taskId,
+              userId: auth.userId,
+              workspaceId: auth.workspaceId,
+              eventType: "approval_expired",
+              actor: "system",
+              fromStatus: "waiting_for_approval",
+              toStatus: "failed",
+              detailsJson: {
+                approvalId: approval.id,
+                actionType: approval.actionType,
+              },
+            },
+          });
+
+          await releaseUsageReservationByReference(
+            tx,
+            "specialist_task",
+            approval.taskId,
+            "approval_expired"
+          );
+        }
       }
     });
 
@@ -867,19 +925,21 @@ export async function resolveApproval(
     );
   }
 
-  const task = await prisma.specialistTask.findFirst({
-    where: {
-      id: approval.taskId,
-      userId: auth.userId,
-      workspaceId: auth.workspaceId,
-    },
-  });
+  const task = approval.taskId
+    ? await prisma.specialistTask.findFirst({
+        where: {
+          id: approval.taskId,
+          userId: auth.userId,
+          workspaceId: auth.workspaceId,
+        },
+      })
+    : null;
 
-  if (!task) {
+  if (approval.taskId && !task) {
     throw new AppError(404, "task_not_found", "Parent specialist task not found.");
   }
 
-  if (task.status === "cancelled" || task.status === "completed" || task.status === "failed") {
+  if (task && (task.status === "cancelled" || task.status === "completed" || task.status === "failed")) {
     throw new AppError(
       409,
       "approval_already_resolved",
@@ -915,124 +975,158 @@ export async function resolveApproval(
     let approvedActionTypes: ApprovalActionType[] = [];
 
     if (decision === "approved") {
-      const remainingPending = await tx.taskApproval.count({
-        where: {
-          taskId: task.id,
-          status: "pending",
-        },
-      });
+      if (task) {
+        const remainingPending = await tx.taskApproval.count({
+          where: {
+            taskId: task.id,
+            status: "pending",
+          },
+        });
 
-      if (remainingPending === 0) {
-        const queued = await tx.specialistTask.updateMany({
+        if (remainingPending === 0) {
+          const queued = await tx.specialistTask.updateMany({
+            where: {
+              id: task.id,
+              userId: auth.userId,
+              workspaceId: auth.workspaceId,
+              status: "waiting_for_approval",
+            },
+            data: {
+              status: "queued",
+            },
+          });
+          shouldEnqueueResume = queued.count > 0;
+        }
+
+        const approvedRows = await tx.taskApproval.findMany({
+          where: {
+            taskId: task.id,
+            userId: auth.userId,
+            workspaceId: auth.workspaceId,
+            status: "approved",
+          },
+          select: { actionType: true },
+        });
+        approvedActionTypes = Array.from(
+          new Set(approvedRows.map((r) => r.actionType))
+        );
+
+        await tx.taskEvent.create({
+          data: {
+            taskId: task.id,
+            userId: auth.userId,
+            workspaceId: auth.workspaceId,
+            eventType: "approval_granted",
+            actor: "user",
+            fromStatus: task.status,
+            toStatus: shouldEnqueueResume ? "queued" : task.status,
+            detailsJson: redactJsonDetails({
+              approvalId: approval.id,
+              actionType: approval.actionType,
+              decidedByUserId: auth.userId,
+              note: cleanNote,
+            }) as object,
+          },
+        });
+      } else {
+        approvedActionTypes = [approval.actionType];
+      }
+    } else {
+      if (approval.connectorExecutionId) {
+        await tx.connectorToolExecution.updateMany({
+          where: {
+            id: approval.connectorExecutionId,
+            userId: auth.userId,
+            workspaceId: auth.workspaceId,
+            status: { in: ["pending", "waiting_for_approval"] },
+          },
+          data: {
+            status: "rejected",
+            errorCode: "approval_rejected",
+            errorMessage: cleanNote
+              ? `Approval rejected: ${cleanNote}`
+              : "Action rejected by user.",
+            completedAt: now,
+          },
+        });
+
+        await releaseUsageReservationByReference(
+          tx,
+          "connector_tool",
+          approval.connectorExecutionId,
+          "approval_rejected"
+        );
+      }
+
+      if (task) {
+        const durationMs = task.startedAt
+          ? Math.max(0, now.getTime() - task.startedAt.getTime())
+          : task.durationMs;
+
+        await tx.specialistTask.updateMany({
           where: {
             id: task.id,
             userId: auth.userId,
             workspaceId: auth.workspaceId,
-            status: "waiting_for_approval",
+            status: { in: ["waiting_for_approval", "queued", "assigned", "running"] },
           },
           data: {
-            status: "queued",
+            status: "cancelled",
+            errorCode: "approval_rejected",
+            errorMessage: cleanNote
+              ? `Approval rejected: ${cleanNote}`
+              : "Action rejected by user.",
+            cancelledAt: now,
+            completedAt: now,
+            durationMs,
           },
         });
-        shouldEnqueueResume = queued.count > 0;
+
+        await tx.taskApproval.updateMany({
+          where: {
+            taskId: task.id,
+            status: "pending",
+          },
+          data: {
+            status: "cancelled",
+            decidedByUserId: auth.userId,
+            decidedAt: now,
+            decisionNote: "Sibling approval rejected.",
+          },
+        });
+
+        await tx.taskEvent.create({
+          data: {
+            taskId: task.id,
+            userId: auth.userId,
+            workspaceId: auth.workspaceId,
+            eventType: "approval_rejected",
+            actor: "user",
+            fromStatus: task.status,
+            toStatus: "cancelled",
+            detailsJson: redactJsonDetails({
+              approvalId: approval.id,
+              actionType: approval.actionType,
+              decidedByUserId: auth.userId,
+              note: cleanNote,
+            }) as object,
+          },
+        });
+
+        await releaseUsageReservationByReference(
+          tx,
+          "specialist_task",
+          task.id,
+          "approval_rejected"
+        );
       }
-
-      const approvedRows = await tx.taskApproval.findMany({
-        where: {
-          taskId: task.id,
-          userId: auth.userId,
-          workspaceId: auth.workspaceId,
-          status: "approved",
-        },
-        select: { actionType: true },
-      });
-      approvedActionTypes = Array.from(
-        new Set(approvedRows.map((r) => r.actionType))
-      );
-
-      await tx.taskEvent.create({
-        data: {
-          taskId: task.id,
-          userId: auth.userId,
-          workspaceId: auth.workspaceId,
-          eventType: "approval_granted",
-          actor: "user",
-          fromStatus: task.status,
-          toStatus: shouldEnqueueResume ? "queued" : task.status,
-          detailsJson: redactJsonDetails({
-            approvalId: approval.id,
-            actionType: approval.actionType,
-            decidedByUserId: auth.userId,
-            note: cleanNote,
-          }) as object,
-        },
-      });
-    } else {
-      const durationMs = task.startedAt
-        ? Math.max(0, now.getTime() - task.startedAt.getTime())
-        : task.durationMs;
-
-      await tx.specialistTask.updateMany({
-        where: {
-          id: task.id,
-          userId: auth.userId,
-          workspaceId: auth.workspaceId,
-          status: { in: ["waiting_for_approval", "queued", "assigned", "running"] },
-        },
-        data: {
-          status: "cancelled",
-          errorCode: "approval_rejected",
-          errorMessage: cleanNote
-            ? `Approval rejected: ${cleanNote}`
-            : "Action rejected by user.",
-          cancelledAt: now,
-          completedAt: now,
-          durationMs,
-        },
-      });
-
-      await tx.taskApproval.updateMany({
-        where: {
-          taskId: task.id,
-          status: "pending",
-        },
-        data: {
-          status: "cancelled",
-          decidedByUserId: auth.userId,
-          decidedAt: now,
-          decisionNote: "Sibling approval rejected.",
-        },
-      });
-
-      await tx.taskEvent.create({
-        data: {
-          taskId: task.id,
-          userId: auth.userId,
-          workspaceId: auth.workspaceId,
-          eventType: "approval_rejected",
-          actor: "user",
-          fromStatus: task.status,
-          toStatus: "cancelled",
-          detailsJson: redactJsonDetails({
-            approvalId: approval.id,
-            actionType: approval.actionType,
-            decidedByUserId: auth.userId,
-            note: cleanNote,
-          }) as object,
-        },
-      });
-
-      await releaseUsageReservationByReference(
-        tx,
-        "specialist_task",
-        task.id,
-        "approval_rejected"
-      );
     }
 
     const [freshApproval, freshTask] = await Promise.all([
       tx.taskApproval.findUniqueOrThrow({ where: { id: approval.id } }),
-      tx.specialistTask.findUniqueOrThrow({ where: { id: task.id } }),
+      task
+        ? tx.specialistTask.findUniqueOrThrow({ where: { id: task.id } })
+        : Promise.resolve(null),
     ]);
 
     return {
@@ -1043,7 +1137,7 @@ export async function resolveApproval(
     };
   });
 
-  if (outcome.shouldEnqueueResume && taskQueue) {
+  if (outcome.shouldEnqueueResume && outcome.freshTask && taskQueue) {
     await taskQueue.add(
       "execute-specialist-task",
       {
@@ -1056,7 +1150,7 @@ export async function resolveApproval(
 
   return {
     approval: serializeApproval(outcome.freshApproval),
-    task: serializeTask(outcome.freshTask),
+    task: outcome.freshTask ? serializeTask(outcome.freshTask) : null,
   };
 }
 

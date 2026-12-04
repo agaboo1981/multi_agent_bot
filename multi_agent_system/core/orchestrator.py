@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import logging
 from typing import Any, Awaitable, Callable
@@ -22,6 +23,7 @@ from multi_agent_system.core.agent_factory import AgentFactory
 from multi_agent_system.core.agent_registry import AgentRegistry
 from multi_agent_system.core.ai_discovery import AIDiscoveryService
 from multi_agent_system.core.collaboration import CollaborationEngine
+from multi_agent_system.core.connector_tools import ConnectorGatewayClient
 from multi_agent_system.core.content_studio import ContentStudio
 from multi_agent_system.core.expert_teams import (
     ExpertTeamManager,
@@ -55,6 +57,16 @@ from multi_agent_system.skills.skill_manager import SkillManager
 logger = logging.getLogger(__name__)
 
 
+def _accepts_kwarg(target: Any, name: str) -> bool:
+    try:
+        params = inspect.signature(target).parameters
+        if name in params:
+            return True
+        return any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+    except (TypeError, ValueError):
+        return False
+
+
 class Orchestrator:
     """Coordinates the autonomous AI organisation under the Central Manager Agent."""
 
@@ -65,12 +77,18 @@ class Orchestrator:
         db: DatabaseManager,
         gateway: ModelGateway | None = None,
         twin_context_client: UserTwinContextClient | None = None,
+        connector_gateway_client: ConnectorGatewayClient | None = None,
     ) -> None:
         self.settings = settings
         self.secrets = secrets
         self.db = db
         self.secrets.load_vault_secrets(db)
         self.twin_context_client = twin_context_client or UserTwinContextClient.from_env()
+        self.connector_gateway_client = (
+            connector_gateway_client
+            if connector_gateway_client is not None
+            else ConnectorGatewayClient.from_env()
+        )
 
         self.memory = SQLiteMemoryManager(db=db, secrets=secrets)
         self.cortex = CortexMemoryEngine(settings=settings, db=db, secrets=secrets)
@@ -135,16 +153,19 @@ class Orchestrator:
         )
 
         self.tool_registry = self._build_tool_registry()
-        self.manager = ManagerAgent(
-            gateway=self.gateway,
-            memory=self.memory,
-            skills=self.skills,
-            tasks=self.tasks,
-            permissions=self.permissions,
-            tool_registry=self.tool_registry,
-            cortex_memory=self.cortex,
-            twin_context_client=self.twin_context_client,
-        )
+        manager_kwargs: dict[str, Any] = {
+            "gateway": self.gateway,
+            "memory": self.memory,
+            "skills": self.skills,
+            "tasks": self.tasks,
+            "permissions": self.permissions,
+            "tool_registry": self.tool_registry,
+            "cortex_memory": self.cortex,
+            "twin_context_client": self.twin_context_client,
+        }
+        if _accepts_kwarg(ManagerAgent.__init__, "connector_gateway_client"):
+            manager_kwargs["connector_gateway_client"] = self.connector_gateway_client
+        self.manager = ManagerAgent(**manager_kwargs)
         self.self_improvement.load_active_generated_tools(
             self.tool_registry, self.manager.permitted_tool_names
         )
@@ -174,17 +195,20 @@ class Orchestrator:
         spec = self.registry.get_agent(key)
         if spec is None or spec.status == "retired":
             return None
-        worker = DynamicAgent(
-            spec=spec,
-            gateway=self.gateway,
-            memory=self.memory,
-            skills=self.skills,
-            tasks=self.tasks,
-            permissions=self.permissions,
-            tool_registry=self.tool_registry,
-            cortex_memory=self.cortex,
-            twin_context_client=self.twin_context_client,
-        )
+        dynamic_kwargs: dict[str, Any] = {
+            "spec": spec,
+            "gateway": self.gateway,
+            "memory": self.memory,
+            "skills": self.skills,
+            "tasks": self.tasks,
+            "permissions": self.permissions,
+            "tool_registry": self.tool_registry,
+            "cortex_memory": self.cortex,
+            "twin_context_client": self.twin_context_client,
+        }
+        if _accepts_kwarg(DynamicAgent.__init__, "connector_gateway_client"):
+            dynamic_kwargs["connector_gateway_client"] = self.connector_gateway_client
+        worker = DynamicAgent(**dynamic_kwargs)
         self.agents[spec.agent_id] = worker
         return worker
 
@@ -1788,6 +1812,7 @@ class Orchestrator:
             workspace_id=ctx.workspace_id,
             user_twin_context=ctx.user_twin_context,
             project_id=ctx.project_id,
+            conversation_id=ctx.conversation_id,
             project_slug=ctx.project_slug,
             delegation_depth=next_depth,
             call_stack=[*ctx.call_stack, target],
@@ -1858,6 +1883,7 @@ class Orchestrator:
         channel: str = "telegram",
         model_policy: dict[str, Any] | None = None,
         project_id: str | None = None,
+        conversation_id: str | None = None,
     ) -> tuple[TaskRecord, AgentExecutionResult]:
         """Create and run a tracked task routed by default through the Central Manager."""
         target = agent_name.lower().strip()
@@ -1877,6 +1903,9 @@ class Orchestrator:
         clean_project_id = (
             str(project_id).strip() or None if project_id is not None else None
         )
+        clean_conversation_id = (
+            str(conversation_id).strip() or None if conversation_id is not None else None
+        )
 
         task = self.tasks.create_task(
             user_instruction=instruction,
@@ -1892,6 +1921,7 @@ class Orchestrator:
             workspace_id=workspace_id,
             user_twin_context=user_twin_context,
             project_id=clean_project_id,
+            conversation_id=clean_conversation_id,
             project_slug=project_slug,
             delegation_depth=0,
             call_stack=[target],

@@ -20,6 +20,10 @@ from multi_agent_system.agents.base_agent import (
     ToolBinding,
     parse_model_policy,
 )
+from multi_agent_system.core.connector_tools import (
+    ConnectorGatewayError,
+    build_connector_tool_bindings,
+)
 from multi_agent_system.core.secure_execution import (
     DISALLOWED_SPECIALIST_TOOLS,
     SPECIALIST_TOOL_ALLOWLIST,
@@ -936,12 +940,37 @@ class SpecialistTaskExecutor:
         clean_project_id = (
             str(raw_project_id).strip() or None if raw_project_id is not None else None
         )
+        raw_conversation_id = payload.get("conversationId") or payload.get("conversation_id")
+        conversation_id = (
+            str(raw_conversation_id).strip() or None
+            if raw_conversation_id is not None
+            else None
+        )
         project_slug = payload.get("projectSlug") or payload.get("project_slug")
         team_key = str(payload.get("teamKey") or payload.get("team_key") or "").strip()
         raw_assigned_role = payload.get("assignedAgentRole") or payload.get("assigned_agent_role")
         objective = str(payload.get("objective") or "").strip()
         acceptance_criteria = payload.get("acceptanceCriteria") or payload.get("acceptance_criteria")
         raw_context = payload.get("context") if isinstance(payload.get("context"), dict) else {}
+        raw_apr_id = (
+            payload.get("approvalId")
+            or payload.get("approval_id")
+            or raw_context.get("approvalId")
+            or raw_context.get("connectorApprovalId")
+        )
+        connector_approval_id = (
+            str(raw_apr_id).strip() or None if raw_apr_id is not None else None
+        )
+        raw_apr_map = payload.get("connectorApprovals") or raw_context.get("connectorApprovals")
+        connector_approval_ids: dict[str, str] = (
+            {
+                str(k).strip(): str(v).strip()
+                for k, v in raw_apr_map.items()
+                if str(k).strip() and str(v).strip()
+            }
+            if isinstance(raw_apr_map, dict)
+            else {}
+        )
         approved_raw = payload.get("approvedActions")
         if approved_raw is None:
             approved_raw = payload.get("approved_actions")
@@ -1134,7 +1163,7 @@ class SpecialistTaskExecutor:
         }
         fallback_errors: list[str] = []
 
-        local_registry: dict[str, ToolBinding] = {}
+        base_local_registry: dict[str, ToolBinding] = {}
         for tname in SPECIALIST_TOOL_ALLOWLIST:
             if tname in ("delegate_specialist_subtask", "request_human_approval"):
                 continue
@@ -1157,9 +1186,58 @@ class SpecialistTaskExecutor:
                         pass
                     return raw
 
-                local_registry[tname] = ToolBinding(definition=base_write.definition, handler=_tracked_write)
+                base_local_registry[tname] = ToolBinding(definition=base_write.definition, handler=_tracked_write)
             else:
-                local_registry[tname] = existing
+                base_local_registry[tname] = existing
+
+        connector_client = getattr(self.orchestrator, "connector_gateway_client", None)
+
+        async def _fetch_role_connector_bindings(
+            target_role_name: str,
+        ) -> dict[str, ToolBinding]:
+            if connector_client is None:
+                return {}
+            try:
+                list_fn = connector_client.list_available_tools
+                list_kwargs: dict[str, Any] = {}
+                try:
+                    sig = inspect.signature(list_fn)
+                    params = sig.parameters
+                    accepts_var_kw = any(
+                        p.kind == inspect.Parameter.VAR_KEYWORD
+                        for p in params.values()
+                    )
+                    if accepts_var_kw or "task_id" in params:
+                        list_kwargs["task_id"] = task_id
+                except (TypeError, ValueError):
+                    pass
+                raw_tools = await list_fn(
+                    user_id,
+                    workspace_id,
+                    target_role_name,
+                    **list_kwargs,
+                )
+            except asyncio.CancelledError:
+                raise
+            except (ConnectorGatewayError, Exception) as exc:
+                safe_err = redact_sensitive_text(str(exc))
+                fallback_errors.append(
+                    f"Connector tool discovery unavailable for '{target_role_name}': {safe_err}"
+                )
+                return {}
+
+            if not raw_tools:
+                return {}
+            return build_connector_tool_bindings(
+                connector_client,
+                raw_tools,
+                agent_role=target_role_name,
+                user_id=user_id,
+                workspace_id=workspace_id,
+                task_id=task_id,
+                conversation_id=conversation_id,
+                include_task_id=True,
+            )
 
         async def _delegate_specialist_subtask_handler(
             args: dict[str, Any], exec_ctx: ExecutionContext
@@ -1257,6 +1335,12 @@ class SpecialistTaskExecutor:
                 },
             )
 
+            child_connector_bindings = await _fetch_role_connector_bindings(target_role_key)
+            child_local_registry = {**base_local_registry, **child_connector_bindings}
+            child_allowed_tools = frozenset(
+                set(target_role.allowed_tools) | set(child_connector_bindings.keys())
+            )
+
             child_ctx = ExecutionContext(
                 task_id=exec_ctx.task_id,
                 session_id=f"{exec_ctx.session_id}:{target_role_key}",
@@ -1265,6 +1349,7 @@ class SpecialistTaskExecutor:
                 workspace_id=exec_ctx.workspace_id,
                 user_twin_context=exec_ctx.user_twin_context,
                 project_id=exec_ctx.project_id,
+                conversation_id=exec_ctx.conversation_id,
                 project_slug=exec_ctx.project_slug,
                 delegation_depth=next_depth,
                 call_stack=[*exec_ctx.call_stack, target_role_key],
@@ -1272,7 +1357,10 @@ class SpecialistTaskExecutor:
                 artifacts=exec_ctx.artifacts,
                 sources=exec_ctx.sources,
                 channel="specialist_web",
-                allowed_tools=frozenset(target_role.allowed_tools),
+                allowed_tools=child_allowed_tools,
+                extra_tool_bindings=dict(child_connector_bindings),
+                connector_approval_id=exec_ctx.connector_approval_id,
+                connector_approval_ids=dict(exec_ctx.connector_approval_ids),
                 max_steps_override=team.max_steps_per_agent,
                 approved_actions=exec_ctx.approved_actions,
                 tool_audit_log=exec_ctx.tool_audit_log,
@@ -1288,7 +1376,7 @@ class SpecialistTaskExecutor:
                 role_spec=target_role,
                 task_context_block=task_context_block,
                 recent_messages=[],
-                local_tool_registry=local_registry,
+                local_tool_registry=child_local_registry,
             )
             sub_prompt = f"Delegated Subtask from `{current_role_key}`:\n{sub_objective}"
             if context_notes:
@@ -1387,7 +1475,7 @@ class SpecialistTaskExecutor:
                 }
             )
 
-        local_registry["delegate_specialist_subtask"] = ToolBinding(
+        base_local_registry["delegate_specialist_subtask"] = ToolBinding(
             definition=ToolDefinition(
                 name="delegate_specialist_subtask",
                 description="Delegate a scoped subtask to an authorized reviewer/verifier role within this team.",
@@ -1403,7 +1491,7 @@ class SpecialistTaskExecutor:
             ),
             handler=_delegate_specialist_subtask_handler,
         )
-        local_registry["request_human_approval"] = ToolBinding(
+        base_local_registry["request_human_approval"] = ToolBinding(
             definition=ToolDefinition(
                 name="request_human_approval",
                 description="Pause execution and request explicit human approval before consequential external, destructive, or financial actions.",
@@ -1425,7 +1513,12 @@ class SpecialistTaskExecutor:
         )
 
         role_spec = team.roles[assigned_role_key]
-        allowed_tools_set = set(role_spec.allowed_tools)
+        lead_connector_bindings = await _fetch_role_connector_bindings(assigned_role_key)
+        lead_local_registry = {**base_local_registry, **lead_connector_bindings}
+
+        allowed_tools_set = set(role_spec.allowed_tools) | set(
+            lead_connector_bindings.keys()
+        )
         if not allow_collab_flag:
             allowed_tools_set.discard("delegate_specialist_subtask")
 
@@ -1435,12 +1528,17 @@ class SpecialistTaskExecutor:
             twin_user_id=user_id,
             workspace_id=workspace_id,
             user_twin_context=twin_ctx,
+            project_id=clean_project_id,
+            conversation_id=conversation_id,
             project_slug=str(project_slug) if project_slug else None,
             delegation_depth=initial_depth,
             call_stack=[assigned_role_key],
             agent_call_count=1,
             channel="specialist_web",
             allowed_tools=frozenset(allowed_tools_set),
+            extra_tool_bindings=dict(lead_connector_bindings),
+            connector_approval_id=connector_approval_id,
+            connector_approval_ids=dict(connector_approval_ids),
             max_steps_override=team.max_steps_per_agent,
             approved_actions=approved_actions,
             max_cost_tier=policy_max_cost_tier,
@@ -1452,7 +1550,7 @@ class SpecialistTaskExecutor:
             role_spec=role_spec,
             task_context_block=task_context_block,
             recent_messages=recent_messages,
-            local_tool_registry=local_registry,
+            local_tool_registry=lead_local_registry,
         )
 
         try:
