@@ -6,7 +6,11 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { createLocalDevStorage } from "../src/modules/storage/local-dev.storage.js";
 import { createS3Storage } from "../src/modules/storage/s3.storage.js";
 import { extractDocument } from "../src/modules/files/document-extractor.js";
-import { processFileJob } from "../src/modules/files/files.service.js";
+import {
+  createFileProcessingQueue,
+  createFileProcessingWorker,
+} from "../src/modules/files/file-processing.queue.js";
+import { completeFileUpload, processFileJob } from "../src/modules/files/files.service.js";
 import {
   registerTestUser,
   resetDatabase,
@@ -354,4 +358,68 @@ describe("Milestone 8 — storage & file processing pipeline", () => {
     const auth = (calls[0]!.init.headers as Record<string, string>).authorization!;
     expect(auth).toMatch(/^AWS4-HMAC-SHA256 Credential=AK\/\d{8}\/auto\/s3\/aws4_request, SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date, Signature=[a-f0-9]{64}$/);
   });
+
+  it("processes an uploaded file end-to-end via a real BullMQ worker", async () => {
+    const u = await registerTestUser(ctx.app, "worker-file@example.com", "WorkerFile");
+    const queueName = `file-processing-test-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const realQueue = createFileProcessingQueue(process.env.REDIS_URL, queueName);
+    const worker = createFileProcessingWorker(ctx.prisma, storage, process.env.REDIS_URL, queueName);
+
+    try {
+      const content = Buffer.from("BullMQ worker live extraction check\nRow 2", "utf8");
+      const init = await ctx.app.inject({
+        method: "POST",
+        url: "/api/v1/files/uploads",
+        headers: { authorization: `Bearer ${u.token}` },
+        payload: { filename: "worker-check.txt", mimeType: "text/plain", sizeBytes: content.length },
+      });
+      expect(init.statusCode).toBe(201);
+      const { file, upload: signed } = init.json();
+
+      const put = await ctx.app.inject({
+        method: "PUT",
+        url: signed.url,
+        headers: { "content-type": "text/plain" },
+        payload: content,
+      });
+      expect(put.statusCode).toBe(200);
+
+      const completion = await completeFileUpload(
+        ctx.prisma,
+        storage,
+        {
+          userId: u.userId,
+          clerkUserId: u.clerkUserId,
+          workspaceId: u.workspaceId,
+          role: "owner",
+          email: "worker-file@example.com",
+        },
+        file.id,
+        realQueue
+      );
+      expect(completion.enqueued).toBe(true);
+
+      const deadline = Date.now() + 5000;
+      let processedFile = await ctx.prisma.workspaceFile.findUniqueOrThrow({ where: { id: file.id } });
+      let jobRow = await ctx.prisma.fileProcessingJob.findFirstOrThrow({ where: { fileId: file.id } });
+      while (
+        Date.now() < deadline &&
+        (processedFile.status !== "processed" || jobRow.status !== "completed")
+      ) {
+        await new Promise((r) => setTimeout(r, 50));
+        processedFile = await ctx.prisma.workspaceFile.findUniqueOrThrow({ where: { id: file.id } });
+        jobRow = await ctx.prisma.fileProcessingJob.findFirstOrThrow({ where: { fileId: file.id } });
+      }
+
+      expect(processedFile.status).toBe("processed");
+      expect(processedFile.processingStatus).toBe("completed");
+      expect(processedFile.extractedText).toContain("BullMQ worker live extraction check");
+      expect(jobRow.status).toBe("completed");
+    } finally {
+      await worker.close();
+      await realQueue.obliterate({ force: true }).catch(() => undefined);
+      await realQueue.close();
+    }
+  });
 });
+

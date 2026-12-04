@@ -134,7 +134,10 @@ export async function processTwinReply(
 
   const convProject = await prisma.conversation.findUnique({
     where: { id: assistantMsg.conversationId },
-    select: { projectId: true },
+    select: {
+      projectId: true,
+      project: { select: { slug: true } },
+    },
   });
 
   try {
@@ -190,7 +193,7 @@ export async function processTwinReply(
           userId: assistantMsg.userId,
           workspaceId: assistantMsg.workspaceId,
           idempotencyKey,
-          projectSlug: null,
+          projectSlug: convProject?.project?.slug ?? null,
           userMessage: userMsg.content,
           assistantMessage: reply.content,
         },

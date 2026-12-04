@@ -289,4 +289,73 @@ describe("Twin Reply Worker & Internal Signing (Task 4)", () => {
     expect(res.statusCode).toBe(200);
     expect(res.json().user.id).toBe(user.userId);
   });
+
+  it("forwards projectId to aiClient and tags extracted memory job with projectSlug", async () => {
+    const user = await registerTestUser(app, "tqproj@example.com", "TQProj");
+    const project = await prisma.project.create({
+      data: {
+        workspaceId: user.workspaceId,
+        ownerUserId: user.userId,
+        slug: "apollo-launch",
+        name: "Apollo Launch",
+      },
+    });
+    const conv = await prisma.conversation.create({
+      data: {
+        userId: user.userId,
+        workspaceId: user.workspaceId,
+        projectId: project.id,
+        title: "Apollo Planning",
+      },
+    });
+    const userMsg = await prisma.message.create({
+      data: {
+        conversationId: conv.id,
+        userId: user.userId,
+        workspaceId: user.workspaceId,
+        role: "user",
+        status: "completed",
+        content: "Keep the Apollo launch checklist concise.",
+        clientMessageId: "cmsg-proj-1",
+      },
+    });
+    const assistantMsg = await prisma.message.create({
+      data: {
+        conversationId: conv.id,
+        userId: user.userId,
+        workspaceId: user.workspaceId,
+        role: "assistant",
+        status: "pending",
+        content: "",
+        replyToId: userMsg.id,
+      },
+    });
+
+    const respond = vi.fn(async () => ({
+      content: "Got it, concise Apollo launch updates.",
+    }));
+    const memoryAdd = vi.fn(async () => ({ id: "mem-proj-job" }));
+    const memoryQueue = { add: memoryAdd } as unknown as Queue<ConversationMemoryJobData>;
+
+    const outcome = await processTwinReply(prisma, { respond }, memoryQueue, {
+      assistantMessageId: assistantMsg.id,
+    });
+
+    expect(outcome).toBe("completed");
+    expect(respond).toHaveBeenCalledWith(
+      expect.objectContaining({
+        projectId: project.id,
+      })
+    );
+    expect(memoryAdd).toHaveBeenCalledWith(
+      "extract-conversation-memory",
+      expect.objectContaining({
+        userId: user.userId,
+        workspaceId: user.workspaceId,
+        projectSlug: project.slug,
+      }),
+      { jobId: `${user.userId}__msg_${userMsg.id}` }
+    );
+  });
 });
+

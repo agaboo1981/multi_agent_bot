@@ -243,3 +243,26 @@ def test_internal_api_forwards_project_id_to_specialist_payload() -> None:
             break
     assert resp is not None and resp.status_code == 200
     assert orch.specialist_payload and orch.specialist_payload["project_id"] == "p1"
+
+
+def test_recent_conversations_formats_node_recent_messages_and_redacts_secrets() -> None:
+    project_ctx = {
+        "project": {"id": "p1", "name": "Apollo"},
+        "recentConversations": [
+            {
+                "id": "c1",
+                "title": "Architecture Sync",
+                "recentMessages": [
+                    {"role": "user", "content": "Use token sk-live_abcdefghijklmnopqrstuvwxyz123456"},
+                    {"role": "assistant", "content": "Switched to PostgreSQL + Redis"},
+                ],
+            }
+        ],
+    }
+    ctx = UserTwinContext.from_api_payload(_base_payload(project_context=project_ctx))
+    text = format_user_twin_context(ctx)
+    assert "### Recent Project Conversations" in text
+    assert "**Architecture Sync:**" in text
+    assert "Switched to PostgreSQL + Redis" in text
+    assert "sk-live_abcdefghijklmnopqrstuvwxyz123456" not in text
+

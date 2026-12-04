@@ -330,9 +330,12 @@ def _format_project_context_section(pc: dict[str, Any]) -> list[str]:
                     or "",
                     350,
                 )
-                if not snippet and isinstance(conv.get("messages"), list):
+                raw_messages = conv.get("messages")
+                if not isinstance(raw_messages, list):
+                    raw_messages = conv.get("recentMessages")
+                if not snippet and isinstance(raw_messages, list):
                     msg_bits: list[str] = []
-                    for msg in conv["messages"][-2:]:
+                    for msg in raw_messages[-2:]:
                         if isinstance(msg, dict):
                             m_role = _sanitize_project_text(msg.get("role") or "msg", 20)
                             m_txt = _sanitize_project_text(msg.get("content") or "", 160)
