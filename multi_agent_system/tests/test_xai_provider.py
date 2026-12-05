@@ -1,7 +1,8 @@
-"""Tests for the opt-in xAI (Grok) provider and its wiring."""
+"""Tests for the first-class xAI (Grok) provider and its wiring."""
 
 from __future__ import annotations
 
+import inspect
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -74,9 +75,15 @@ class _FakeClient:
 
 
 class ScriptedProvider(BaseProvider):
-    def __init__(self, name: str, configured: bool = True) -> None:
+    def __init__(
+        self,
+        name: str,
+        configured: bool = True,
+        fail_with: Exception | None = None,
+    ) -> None:
         self.name = name
         self._configured = configured
+        self._fail_with = fail_with
         self.calls: list[dict[str, Any]] = []
 
     def is_configured(self) -> bool:
@@ -98,7 +105,9 @@ class ScriptedProvider(BaseProvider):
         temperature: float = 0.2,
         timeout: float = 60.0,
     ) -> LLMResponse:
-        self.calls.append({"model": model, "messages": messages})
+        self.calls.append({"model": model, "messages": messages, "timeout": timeout})
+        if self._fail_with is not None:
+            raise self._fail_with
         return LLMResponse(
             content=f"[{self.name}:{model}]",
             provider=self.name,
@@ -283,7 +292,7 @@ def test_xai_gateway_registers_unconfigured_provider(
         gateway = ModelGateway(settings=settings, secrets=secrets, db=db)
         assert "xai" in gateway.providers
         assert gateway.providers["xai"].is_configured() is False
-        assert "xai" not in settings.provider_fallback_order
+        assert settings.provider_fallback_order[0] == "xai"
         for name in ("caffeine", "openrouter", "gemini"):
             assert name in gateway.providers
     finally:
@@ -327,9 +336,10 @@ def test_xai_router_seed_and_configured_filter(tmp_path: Path, monkeypatch: pyte
 
 @pytest.mark.asyncio
 async def test_xai_unconfigured_is_never_invoked_by_gateway(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     settings, secrets, db = _make_settings(tmp_path, monkeypatch)
+    caplog.set_level("WARNING")
     try:
         caffeine = ScriptedProvider("caffeine")
         openrouter = ScriptedProvider("openrouter")
@@ -352,6 +362,11 @@ async def test_xai_unconfigured_is_never_invoked_by_gateway(
         )
         assert response.provider != "xai"
         assert xai.calls == []
+        assert response.fallback_used is False
+        assert response.fallback_notice is None
+        messages = [record.getMessage().lower() for record in caplog.records]
+        assert not any("fallback activated" in message for message in messages)
+        assert not any("xai is not configured" in message for message in messages)
     finally:
         db.close()
 
@@ -465,3 +480,152 @@ async def test_xai_generate_falls_back_to_default_model(monkeypatch: pytest.Monk
     )
     _ = [t async for t in provider.stream_generate(messages=[LLMMessage(role="user", content="hi")], model="")]
     assert stream_client.create_calls[0]["model"] == "grok-4.7"
+
+
+def test_defaults_prefer_xai_grok(tmp_path: Path) -> None:
+    settings = SystemSettings(base_data_dir=tmp_path)
+    assert settings.provider_fallback_order == ["xai", "caffeine", "openrouter", "gemini"]
+    assert settings.agent_configs["manager"].provider == "xai"
+    assert settings.agent_configs["manager"].model == "grok-4.7"
+    assert settings.xai_request_timeout_seconds == 300.0
+
+
+def test_xai_request_timeout_round_trips(tmp_path: Path) -> None:
+    settings = SystemSettings(base_data_dir=tmp_path)
+    settings.save_runtime_config()
+    persisted = settings.runtime_config_path.read_text(encoding="utf-8")
+    assert "xai_request_timeout_seconds" in persisted
+
+    loaded = SystemSettings.load_or_create(base_data_dir=tmp_path)
+    assert loaded.xai_request_timeout_seconds == 300.0
+
+
+@pytest.mark.asyncio
+async def test_xai_key_present_selects_grok_by_default(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings, secrets, db = _make_settings(tmp_path, monkeypatch)
+    try:
+        xai = ScriptedProvider("xai")
+        caffeine = ScriptedProvider("caffeine")
+        openrouter = ScriptedProvider("openrouter")
+        gemini = ScriptedProvider("gemini")
+        gateway = ModelGateway(
+            settings=settings,
+            secrets=secrets,
+            db=db,
+            providers={
+                "xai": xai,
+                "caffeine": caffeine,
+                "openrouter": openrouter,
+                "gemini": gemini,
+            },
+        )
+        response = await gateway.generate_for_agent(
+            agent_name="manager",
+            messages=[LLMMessage(role="user", content="Hi there.")],
+        )
+        assert response.provider == "xai"
+        assert response.model == "grok-4.7"
+        assert response.fallback_used is False
+        assert len(xai.calls) == 1
+        assert caffeine.calls == []
+        assert openrouter.calls == []
+        assert gemini.calls == []
+    finally:
+        db.close()
+
+
+def test_xai_preferred_ranks_first_for_coding_and_simple(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, _, db = _make_settings(tmp_path, monkeypatch)
+    try:
+        router = ModelRouter(db)
+        configured = {"caffeine", "openrouter", "gemini", "xai"}
+        prompts = [
+            "Implement a Python API and debug pytest failures.",
+            "Hi",
+        ]
+        for prompt in prompts:
+            classification = ModelRouter.classify_request(
+                [LLMMessage(role="user", content=prompt)]
+            )
+            preferred = router.select_candidates(
+                classification,
+                configured_providers=configured,
+                preferred_provider="xai",
+                preferred_model="grok-4.7",
+            )
+            assert preferred[0].registry_id == "xai:grok-4.7"
+
+        simple = ModelRouter.classify_request([LLMMessage(role="user", content="Hi")])
+        unpreferred = router.select_candidates(
+            simple, configured_providers=configured
+        )
+        assert unpreferred[0].provider != "xai"
+    finally:
+        db.close()
+
+
+@pytest.mark.asyncio
+async def test_xai_gateway_uses_long_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings, secrets, db = _make_settings(tmp_path, monkeypatch)
+    try:
+        xai = ScriptedProvider("xai")
+        gateway = ModelGateway(
+            settings=settings,
+            secrets=secrets,
+            db=db,
+            providers={"xai": xai},
+        )
+        await gateway.generate_for_agent(
+            agent_name="manager",
+            messages=[LLMMessage(role="user", content="Hi there.")],
+        )
+        assert xai.calls[0]["timeout"] >= 300.0
+    finally:
+        db.close()
+
+
+def test_xai_provider_default_timeout_is_300() -> None:
+    assert inspect.signature(XAIProvider._build_client).parameters["timeout"].default == 300.0
+    assert inspect.signature(XAIProvider.generate).parameters["timeout"].default == 300.0
+    assert inspect.signature(XAIProvider.stream_generate).parameters["timeout"].default == 300.0
+
+
+@pytest.mark.asyncio
+async def test_xai_cooldown_prevents_preferred_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings, secrets, db = _make_settings(tmp_path, monkeypatch)
+    settings.auto_routing_enabled = False
+    try:
+        xai = ScriptedProvider(
+            "xai",
+            fail_with=ProviderError("rate limited", "xai", retryable=False, status_code=429),
+        )
+        caffeine = ScriptedProvider("caffeine")
+        gateway = ModelGateway(
+            settings=settings,
+            secrets=secrets,
+            db=db,
+            providers={"xai": xai, "caffeine": caffeine},
+        )
+        first = await gateway.generate_for_agent(
+            agent_name="manager",
+            messages=[LLMMessage(role="user", content="Hi there.")],
+        )
+        assert first.provider == "caffeine"
+        assert len(xai.calls) == 1
+
+        second = await gateway.generate_for_agent(
+            agent_name="manager",
+            messages=[LLMMessage(role="user", content="Hi there.")],
+        )
+        assert second.provider == "caffeine"
+        assert len(xai.calls) == 1
+    finally:
+        db.close()

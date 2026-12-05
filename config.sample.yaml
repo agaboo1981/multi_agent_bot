@@ -11,6 +11,8 @@ xai_default_model: "grok-4.7"
 box_mcp_url: "https://mcp.box.simular.ai/mcp"
 
 request_timeout_seconds: 60.0
+# xAI Grok (grok-4.7) reasons by default; raise (xAI documents even 900s) if reasoning calls time out.
+xai_request_timeout_seconds: 300.0
 task_timeout_seconds: 300.0
 max_retries: 2
 max_delegation_depth: 3
@@ -21,16 +23,17 @@ default_task_token_budget: 250000
 daily_background_token_budget: 15000
 auto_routing_enabled: true
 
-# xAI is opt-in (paid). To enable it as an explicit fallback, set XAI_API_KEY and append "xai" here manually.
+# xAI (Grok) is the default provider; it is used when XAI_API_KEY is set, otherwise skipped.
 provider_fallback_order:
+  - xai
   - caffeine
   - openrouter
   - gemini
 
 agent_configs:
   manager:
-    provider: caffeine
-    model: router
+    provider: xai
+    model: grok-4.7
     max_output_tokens: 2048
     temperature: 0.2
     max_steps: 10

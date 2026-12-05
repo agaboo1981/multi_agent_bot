@@ -10,9 +10,9 @@ In Google Colab, click the **Key icon (Secrets)** in the left sidebar and add:
 |---|---|---|---|
 | `TELEGRAM_BOT_TOKEN` | **Yes** | Authenticates your Telegram Control Centre bot | [@BotFather](https://t.me/BotFather) `/newbot` |
 | `TELEGRAM_OWNER_ID` | **Yes** | Numeric Telegram user ID permitted to control the OS | [@userinfobot](https://t.me/userinfobot) or `@RawDataBot` |
+| `XAI_API_KEY` | Recommended (default provider) | xAI (Grok) API for the default `grok-4.7` model, paid per-token | [xAI API keys](https://console.x.ai/team/default/api-keys) |
 | `GEMINI_API_KEY` | Recommended (at least 1 LLM key required) | Google Gemini API via `google-genai` SDK | [Google AI Studio](https://aistudio.google.com/apikey) |
 | `OPENROUTER_API_KEY` | Recommended | OpenRouter multi-model API | [OpenRouter Keys](https://openrouter.ai/keys) |
-| `XAI_API_KEY` | Optional | xAI (Grok) API, paid per-token; opt-in provider | [xAI API keys](https://console.x.ai/team/default/api-keys) |
 | `ANTHROPIC_AUTH_TOKEN` | Recommended | Caffeine inference gateway (`https://inference.caffeine.ai`) | Your Caffeine account token |
 | `BOX_TOKEN` | Recommended for Colab | Simular Box Personal Access Key (`cb_...`) | [box.simular.ai/access](https://box.simular.ai/access) |
 | `EXA_API_KEY` | Recommended | Exa web & neural search API for Friday & Bond | [exa.ai](https://exa.ai) |

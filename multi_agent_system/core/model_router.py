@@ -122,7 +122,7 @@ DEFAULT_SEED_MODELS: list[ModelProfile] = [
         max_output_tokens=4096,
         cost_tier=2,
         capabilities=["general", "coding", "architecture_reasoning", "research", "document_analysis"],
-        restrictions="Paid xAI API (per-token pricing); opt-in via XAI_API_KEY",
+        restrictions="Paid xAI API (per-token pricing); requires XAI_API_KEY",
     ),
     ModelProfile(
         registry_id="claude_cli:claude-cli-default",
@@ -352,9 +352,18 @@ class ModelRouter:
 
             # Score: higher is better
             score = 0.0
-            if preferred_provider and preferred_model and prof.provider == preferred_provider and prof.model_id == preferred_model:
-                score += 2.0
             is_specialized = classification.task_type not in ("simple_chat", "general")
+            # A preferred provider/model gets a decisive bonus so it outranks cheaper
+            # defaults. For specialized tasks, only boost the preference when the
+            # model supports that capability, so routing never downgrades quality.
+            if (
+                preferred_provider
+                and preferred_model
+                and prof.provider == preferred_provider
+                and prof.model_id == preferred_model
+                and (not is_specialized or classification.task_type in prof.capabilities)
+            ):
+                score += 20.0
             if classification.task_type in prof.capabilities:
                 score += 6.5 if is_specialized else 3.0
             elif "general" in prof.capabilities:

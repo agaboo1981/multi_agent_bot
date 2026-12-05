@@ -23,16 +23,16 @@
       "description": "Numeric Telegram user ID of the authorized owner",
       "required": true
     },
+    "XAI_API_KEY": {
+      "description": "xAI (Grok) API key for the default grok-4.7 model provider (https://console.x.ai)",
+      "required": false
+    },
     "ANTHROPIC_AUTH_TOKEN": {
       "description": "Caffeine inference token (https://inference.caffeine.ai)",
       "required": false
     },
     "OPENROUTER_API_KEY": {
       "description": "OpenRouter API key",
-      "required": false
-    },
-    "XAI_API_KEY": {
-      "description": "xAI (Grok) API key (optional, paid per-token)",
       "required": false
     },
     "GEMINI_API_KEY": {
