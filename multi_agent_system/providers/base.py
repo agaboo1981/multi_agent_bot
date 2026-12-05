@@ -87,7 +87,7 @@ class LLMResponse:
 
 
 class BaseProvider(ABC):
-    """Abstract interface implemented by OpenRouter, Gemini, and Caffeine."""
+    """Abstract interface implemented by OpenRouter, Gemini, Caffeine, and xAI."""
 
     name: str = "base"
 

@@ -106,7 +106,7 @@ DANGEROUS_COMMAND_PATTERNS = [
     re.compile(r"(?i)\b(shutdown|reboot|halt|poweroff|init\s+[06])\b"),
     re.compile(r"(?i)\b(printenv|env|set)\b\s*($|\||>|;)"),
     re.compile(r"(?i)/proc/(self|[0-9]+)/environ"),
-    re.compile(r"(?i)(TELEGRAM_BOT_TOKEN|OPENROUTER_API_KEY|GEMINI_API_KEY|ANTHROPIC_AUTH_TOKEN|BOX_TOKEN|userdata\.get)"),
+    re.compile(r"(?i)(TELEGRAM_BOT_TOKEN|OPENROUTER_API_KEY|GEMINI_API_KEY|XAI_API_KEY|ANTHROPIC_AUTH_TOKEN|BOX_TOKEN|userdata\.get)"),
     re.compile(r"(?i)\b(curl|wget|nc|ncat)\b.*\$\{?[A-Z_]*(KEY|TOKEN|SECRET|AUTH|PASS)"),
     re.compile(r"(?i)\bchmod\s+777\s+/"),
 ]

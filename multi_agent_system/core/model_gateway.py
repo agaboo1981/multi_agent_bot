@@ -26,6 +26,7 @@ from multi_agent_system.providers.cli_oauth_adapter import (
 )
 from multi_agent_system.providers.gemini import GeminiProvider
 from multi_agent_system.providers.openrouter import OpenRouterProvider
+from multi_agent_system.providers.xai import XAIProvider
 
 logger = logging.getLogger(__name__)
 
@@ -35,12 +36,13 @@ class BudgetExceededError(Exception):
 
 
 class ModelGateway:
-    """Routes agent LLM requests across Gemini, OpenRouter, and Caffeine."""
+    """Routes agent LLM requests across Gemini, OpenRouter, Caffeine, and xAI."""
 
     DEFAULT_FALLBACK_MODELS: dict[str, str] = {
         "gemini": "gemini-2.5-flash",
         "openrouter": "openrouter/free",
         "caffeine": "router",
+        "xai": "grok-4.7",
     }
 
     def __init__(
@@ -69,6 +71,11 @@ class ModelGateway:
                     auth_token=secrets.get("ANTHROPIC_AUTH_TOKEN"),
                     base_url=settings.caffeine_base_url,
                     default_model=settings.caffeine_default_model,
+                ),
+                "xai": XAIProvider(
+                    api_key=secrets.get("XAI_API_KEY"),
+                    base_url=settings.xai_base_url,
+                    default_model=settings.xai_default_model,
                 ),
             }
             for cli_prov in (ClaudeCodeCLIProvider(), GeminiCLIProvider()):

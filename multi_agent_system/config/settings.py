@@ -71,6 +71,8 @@ class SystemSettings(BaseModel):
     openrouter_base_url: str = "https://openrouter.ai/api/v1"
     caffeine_base_url: str = "https://inference.caffeine.ai"
     caffeine_default_model: str = "router"
+    xai_base_url: str = "https://api.x.ai/v1"
+    xai_default_model: str = "grok-4.7"
     box_mcp_url: str = "https://mcp.box.simular.ai/mcp"
 
     # Execution & cost limits
@@ -209,6 +211,8 @@ class SystemSettings(BaseModel):
             "openrouter_base_url": self.openrouter_base_url,
             "caffeine_base_url": self.caffeine_base_url,
             "caffeine_default_model": self.caffeine_default_model,
+            "xai_base_url": self.xai_base_url,
+            "xai_default_model": self.xai_default_model,
             "box_mcp_url": self.box_mcp_url,
             "request_timeout_seconds": self.request_timeout_seconds,
             "task_timeout_seconds": self.task_timeout_seconds,
