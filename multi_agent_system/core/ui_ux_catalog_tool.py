@@ -36,7 +36,8 @@ def search_design_catalog(query: str, category: str = "all", limit: int = 5) -> 
             "results": [],
         }
 
-    files = sorted(CATALOG_DIR.glob("*.csv"))
+    # Stack catalogs live in nested `stacks/` directories alongside the flat top-level catalogs.
+    files = sorted(CATALOG_DIR.rglob("*.csv"))
     if category and category != "all":
         files = [f for f in files if category.lower() in f.stem.lower()]
 

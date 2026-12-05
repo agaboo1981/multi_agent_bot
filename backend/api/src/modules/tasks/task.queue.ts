@@ -17,7 +17,12 @@ import {
   type SpecialistToolEventPayload,
 } from "../twin/ai-engine.client.js";
 import { specialistResultSchema } from "./tasks.schemas.js";
-import { getSpecialistTeam, PREBUILT_TEAM_KEYS, type SpecialistTeamKey } from "./teams.catalog.js";
+import {
+  getSpecialistTeam,
+  isTeamV2Enabled,
+  PREBUILT_TEAM_KEYS,
+  type SpecialistTeamKey,
+} from "./teams.catalog.js";
 import { detectConsequentialAction } from "./twin-delegation.service.js";
 
 export const SPECIALIST_TASK_QUEUE_NAME = "specialist-tasks";
@@ -420,7 +425,7 @@ export async function processSpecialistTask(
       notes,
       allowCollaboration:
         team.limits.maxDelegationDepth > 0 && team.agents.length > 1,
-      teamV2Enabled: process.env.WEB_DEV_TEAM_V2_ENABLED === "true",
+      teamV2Enabled: isTeamV2Enabled(team.key),
     },
     approvedActions,
     attempt: task.attempts,
