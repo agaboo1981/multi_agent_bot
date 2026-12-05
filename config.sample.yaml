@@ -6,6 +6,8 @@ telegram_owner_id: null # Set via TELEGRAM_OWNER_ID Colab Secret or environment 
 openrouter_base_url: "https://openrouter.ai/api/v1"
 caffeine_base_url: "https://inference.caffeine.ai"
 caffeine_default_model: "router"
+xai_base_url: "https://api.x.ai/v1"
+xai_default_model: "grok-4.7"
 box_mcp_url: "https://mcp.box.simular.ai/mcp"
 
 request_timeout_seconds: 60.0
@@ -19,6 +21,7 @@ default_task_token_budget: 250000
 daily_background_token_budget: 15000
 auto_routing_enabled: true
 
+# xAI is opt-in (paid). To enable it as an explicit fallback, set XAI_API_KEY and append "xai" here manually.
 provider_fallback_order:
   - caffeine
   - openrouter

@@ -16,6 +16,7 @@ SECRET_ENV_KEYS = (
     "TELEGRAM_OWNER_ID",
     "OPENROUTER_API_KEY",
     "GEMINI_API_KEY",
+    "XAI_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
     "EXA_API_KEY",
     "BOX_TOKEN",
@@ -45,6 +46,7 @@ CREDENTIAL_REGEXES = [
     re.compile(r"\bci_[A-Za-z0-9_-]{16,}\b"),
     re.compile(r"\bsk-[A-Za-z0-9_.-]{10,}\b"),
     re.compile(r"\bAIza[0-9A-Za-z\-_]{8,}\b"),
+    re.compile(r"\bxai-[A-Za-z0-9_.-]{8,}\b"),
     re.compile(r"\bcb_[A-Za-z0-9_-]{12,}\b"),
     re.compile(r"\b\d{7,12}:[A-Za-z0-9_-]{25,}\b"),  # Telegram bot token pattern
     re.compile(r"(?i)(bearer\s+)[^\s\"',)\]}]+"),

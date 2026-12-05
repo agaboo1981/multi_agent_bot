@@ -36,6 +36,7 @@ In **Settings → Config Vars → Reveal Config Vars**, add:
 - `OPENROUTER_API_KEY`
 - `EXA_API_KEY`
 - `GEMINI_API_KEY` *(optional, add when ready)*
+- `XAI_API_KEY` *(optional xAI/Grok key from https://console.x.ai/team/default/api-keys)*
 - `BOX_TOKEN` *(optional `cb_...` key from https://box.simular.ai/access — recommended for Heroku, or use `/box_auth` in Telegram)*
 - `GITHUB_BACKUP_TOKEN` *(Recommended for Heroku! A GitHub Personal Access Token with **`gist`** scope — keeps your SQLite memory, encrypted vault, and OAuth tokens permanently backed up in an encrypted private Gist across Heroku's 24-hour dyno restarts!)*
 
