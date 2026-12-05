@@ -588,6 +588,8 @@ export async function getTaskDetail(
       approvals: { orderBy: { createdAt: "desc" } },
       artifacts: { orderBy: { createdAt: "asc" } },
       subtasks: { orderBy: { createdAt: "asc" } },
+      checkpoints: { orderBy: { createdAt: "desc" }, take: 1 },
+      collaborationRecords: { orderBy: { createdAt: "desc" }, take: 20 },
     },
   });
 
@@ -601,6 +603,24 @@ export async function getTaskDetail(
     approvals: task.approvals.map(serializeApproval),
     artifacts: task.artifacts.map(serializeTaskArtifact),
     subtasks: task.subtasks.map(serializeTask),
+    latestCheckpoint: task.checkpoints[0]
+      ? {
+          id: task.checkpoints[0].id,
+          attempt: task.checkpoints[0].attempt,
+          phase: task.checkpoints[0].phase,
+          stepIndex: task.checkpoints[0].stepIndex,
+          createdAt: task.checkpoints[0].createdAt.toISOString(),
+        }
+      : null,
+    collaborationRecords: task.collaborationRecords.map((record) => ({
+      id: record.id,
+      kind: record.kind,
+      round: record.round,
+      participants: record.participantsJson,
+      payload: record.payloadJson,
+      projectDecisionId: record.projectDecisionId,
+      createdAt: record.createdAt.toISOString(),
+    })),
   };
 }
 
@@ -1175,4 +1195,115 @@ export async function moveTaskToProject(
     data: { projectId, projectSlug: projectId ? slug : null },
   });
   return { task: serializeTask(updated) };
+}
+
+export async function resumeTask(
+  prisma: PrismaClient,
+  auth: AuthContext,
+  taskId: string,
+  queue?: Queue<SpecialistTaskJobData>
+) {
+  const task = await prisma.specialistTask.findFirst({
+    where: { id: taskId, userId: auth.userId, workspaceId: auth.workspaceId },
+  });
+  if (!task) {
+    throw new AppError(404, "task_not_found", "Specialist task not found.");
+  }
+  if (!queue) {
+    throw new AppError(
+      503,
+      "task_queue_unavailable",
+      "Specialist task queue is not configured."
+    );
+  }
+  if (task.status === "waiting_for_approval") {
+    throw new AppError(
+      409,
+      "task_awaiting_approval",
+      "Resolve the pending approval before resuming this task."
+    );
+  }
+  if (task.status !== "failed") {
+    throw new AppError(
+      409,
+      "task_not_resumable",
+      `Task in status '${task.status}' cannot be resumed from a checkpoint.`
+    );
+  }
+
+  const checkpoint = await prisma.taskCheckpoint.findFirst({
+    where: { taskId, userId: auth.userId, workspaceId: auth.workspaceId },
+    orderBy: [{ createdAt: "desc" }],
+  });
+  if (!checkpoint) {
+    throw new AppError(
+      409,
+      "checkpoint_not_found",
+      "No execution checkpoint is available to resume from."
+    );
+  }
+
+  const team = getSpecialistTeam(task.teamKey as SpecialistTeamKey);
+  await assertSpecialistTaskEntitlements(prisma, auth.userId, auth.workspaceId, {
+    teamKey: team.key,
+    requestedTimeoutMs: task.timeoutMs,
+    estimatedUnits: DEFAULT_SPECIALIST_TASK_RESERVE_UNITS,
+  });
+
+  const resumed = await prisma.$transaction(async (tx) => {
+    const claimed = await tx.specialistTask.updateMany({
+      where: { id: task.id, status: "failed" },
+      data: {
+        status: "queued",
+        maxAttempts: task.maxAttempts + 1,
+        errorCode: null,
+        errorMessage: null,
+        completedAt: null,
+      },
+    });
+    if (claimed.count === 0) {
+      throw new AppError(409, "task_not_resumable", "Task state changed before resume.");
+    }
+
+    await tx.taskEvent.create({
+      data: {
+        taskId: task.id,
+        userId: auth.userId,
+        workspaceId: auth.workspaceId,
+        eventType: "task_resumed",
+        actor: "user",
+        fromStatus: "failed",
+        toStatus: "queued",
+        attempt: 0,
+        detailsJson: redactJsonDetails({
+          checkpointId: checkpoint.id,
+          checkpointPhase: checkpoint.phase,
+          checkpointStepIndex: checkpoint.stepIndex,
+        }) as object,
+      },
+    });
+
+    await reserveUsageBudget(tx, {
+      userId: auth.userId,
+      workspaceId: auth.workspaceId,
+      referenceType: "specialist_task",
+      referenceId: task.id,
+      idempotencyKey: `specialist_task_resume_${task.id}_${Date.now()}`,
+      estimatedUnits: DEFAULT_SPECIALIST_TASK_RESERVE_UNITS,
+      ttlMs: 25 * 60 * 60 * 1000,
+      metadata: {
+        teamKey: team.key,
+        resumedFromCheckpoint: checkpoint.id,
+      },
+    });
+
+    return tx.specialistTask.findUniqueOrThrow({ where: { id: task.id } });
+  });
+
+  await queue.add("specialist-task", {
+    taskId: task.id,
+    approvedActionTypes: [],
+  });
+
+  return { task: serializeTask(resumed) };
 }

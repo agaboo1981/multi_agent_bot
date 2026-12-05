@@ -80,6 +80,8 @@ export async function resetDatabase(prisma: PrismaClient): Promise<void> {
       top_up_packages,
       billing_plans,
       model_pricing_rates,
+      task_collaboration_records,
+      task_checkpoints,
       task_output_artifacts,
       task_events,
       task_approvals,

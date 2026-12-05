@@ -123,6 +123,10 @@ const envSchema = z.object({
     .min(1024)
     .max(5242880)
     .default(262144),
+  WEB_DEV_TEAM_V2_ENABLED: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((v) => v === "true"),
   GITHUB_CLIENT_ID: z
     .string()
     .trim()

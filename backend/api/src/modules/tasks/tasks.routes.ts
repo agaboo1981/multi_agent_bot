@@ -20,6 +20,7 @@ import {
   listTasks,
   moveTaskToProject,
   resolveApproval,
+  resumeTask,
   submitTaskThroughTwin,
 } from "./tasks.service.js";
 import { listSpecialistTeams } from "./teams.catalog.js";
@@ -86,6 +87,20 @@ export function registerTaskRoutes(
       const { taskId } = taskIdParamsSchema.parse(request.params);
       const task = await cancelTask(prisma, request.authContext!, taskId);
       return { task };
+    }
+  );
+
+  app.post(
+    "/api/v1/tasks/:taskId/resume",
+    { preHandler: authenticate },
+    async (request) => {
+      const { taskId } = taskIdParamsSchema.parse(request.params);
+      return resumeTask(
+        prisma,
+        request.authContext!,
+        taskId,
+        specialistTaskQueue
+      );
     }
   );
 

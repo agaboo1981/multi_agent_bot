@@ -175,6 +175,14 @@ enum ProjectDecisionStatus {
   revoked
 }
 
+enum CollaborationRecordKind {
+  meeting
+  peer_critique
+  decision
+  escalation
+  handover
+}
+
 enum FileUploadStatus {
   pending_upload
   uploaded
@@ -265,6 +273,8 @@ model User {
   decidedTaskApprovals   TaskApproval[]        @relation("TaskApprovalDecider")
   taskEvents             TaskEvent[]
   taskOutputArtifacts    TaskOutputArtifact[]
+  taskCheckpoints        TaskCheckpoint[]
+  taskCollaborations     TaskCollaborationRecord[]
   subscriptions          Subscription[]
   subscriptionEvents     SubscriptionEvent[]
   allowancePeriods       AllowancePeriod[]
@@ -314,6 +324,8 @@ model Workspace {
   taskApprovals        TaskApproval[]
   taskEvents           TaskEvent[]
   taskOutputArtifacts  TaskOutputArtifact[]
+  taskCheckpoints      TaskCheckpoint[]
+  taskCollaborations   TaskCollaborationRecord[]
   subscriptions        Subscription[]
   subscriptionEvents   SubscriptionEvent[]
   allowancePeriods     AllowancePeriod[]
@@ -600,6 +612,8 @@ model SpecialistTask {
   approvals            TaskApproval[]
   events               TaskEvent[]
   artifacts            TaskOutputArtifact[]
+  checkpoints          TaskCheckpoint[]
+  collaborationRecords TaskCollaborationRecord[]
   usageRecords         UsageRecord[]
   files                WorkspaceFile[]
   connectorPermissions ConnectorToolPermission[]
@@ -696,6 +710,50 @@ model TaskOutputArtifact {
   @@index([taskId])
   @@index([userId, workspaceId, projectSlug])
   @@map("task_output_artifacts")
+}
+
+model TaskCheckpoint {
+  id          String   @id @default(uuid()) @db.Uuid
+  taskId      String   @map("task_id") @db.Uuid
+  workspaceId String   @map("workspace_id") @db.Uuid
+  userId      String   @map("user_id") @db.Uuid
+  attempt     Int      @default(0)
+  phase       String   @db.VarChar(64)
+  stepIndex   Int      @default(0) @map("step_index")
+  stateJson   Json     @default("{}") @map("state_json")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  task      SpecialistTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  user      User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([taskId, attempt, stepIndex])
+  @@index([taskId, createdAt])
+  @@map("task_checkpoints")
+}
+
+model TaskCollaborationRecord {
+  id                String                  @id @default(uuid()) @db.Uuid
+  taskId            String                  @map("task_id") @db.Uuid
+  workspaceId       String                  @map("workspace_id") @db.Uuid
+  userId            String                  @map("user_id") @db.Uuid
+  projectId         String?                 @map("project_id") @db.Uuid
+  kind              CollaborationRecordKind
+  round             Int                     @default(1)
+  participantsJson  Json                    @default("[]") @map("participants_json")
+  payloadJson       Json                    @default("{}") @map("payload_json")
+  projectDecisionId String?                 @map("project_decision_id") @db.Uuid
+  createdAt         DateTime                @default(now()) @map("created_at")
+
+  task            SpecialistTask  @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  user            User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace       Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  projectDecision ProjectDecision? @relation(fields: [projectDecisionId], references: [id], onDelete: SetNull)
+
+  @@index([taskId, createdAt])
+  @@index([workspaceId, projectId, kind])
+  @@map("task_collaboration_records")
 }
 
 model BillingPlan {
@@ -1141,6 +1199,7 @@ model ProjectDecision {
   user         User              @relation(fields: [userId], references: [id], onDelete: Cascade)
   supersededBy ProjectDecision?  @relation("ProjectDecisionHistory", fields: [supersededById], references: [id], onDelete: SetNull)
   supersedes   ProjectDecision[] @relation("ProjectDecisionHistory")
+  collaborationRecords TaskCollaborationRecord[]
 
   @@index([projectId, status, createdAt])
   @@map("project_decisions")

@@ -105,12 +105,31 @@ def _authorize_internal(request: Request, secret: str) -> JSONResponse | None:
     return None
 
 
+def _build_fastapi_app() -> FastAPI:
+    """Build the internal FastAPI app with native telemetry disabled.
+
+    Noa has no OpenTelemetry SDK, exporter, or collector, so FastAPI's built-in
+    telemetry cannot emit anything. It also breaks on FastAPI 0.165 with
+    opentelemetry-api 1.46, which made ``get_logger`` arguments keyword-only while
+    FastAPI still calls it positionally. The kwarg is passed only when the installed
+    FastAPI supports it, keeping older versions working.
+    """
+    kwargs: dict[str, Any] = {
+        "title": "User Twin Internal AI Engine",
+        "docs_url": None,
+        "redoc_url": None,
+    }
+    if "telemetry" in inspect.signature(FastAPI.__init__).parameters:
+        kwargs["telemetry"] = {"tracing": False, "metrics": False, "logs": False}
+    return FastAPI(**kwargs)
+
+
 def create_internal_app(orchestrator: Orchestrator, secret: str) -> FastAPI:
     """Create the HMAC-verified FastAPI application wrapping Orchestrator."""
     if not secret or len(secret) < 32:
         raise ValueError("INTERNAL_SERVICE_SECRET must be at least 32 characters.")
 
-    app = FastAPI(title="User Twin Internal AI Engine", docs_url=None, redoc_url=None)
+    app = _build_fastapi_app()
 
     @app.get("/internal/healthz")
     async def healthz(request: Request) -> Any:

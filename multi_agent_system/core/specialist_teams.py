@@ -8,6 +8,7 @@ import hashlib
 import inspect
 import json
 import math
+import os
 import re
 import time
 from dataclasses import dataclass
@@ -24,11 +25,16 @@ from multi_agent_system.core.connector_tools import (
     ConnectorGatewayError,
     build_connector_tool_bindings,
 )
+from multi_agent_system.core.specialist_collaboration import (
+    SpecialistCollaborationEngine,
+    select_participants,
+)
 from multi_agent_system.core.secure_execution import (
     DISALLOWED_SPECIALIST_TOOLS,
     SPECIALIST_TOOL_ALLOWLIST,
     redact_sensitive_text,
 )
+from multi_agent_system.core.ui_ux_catalog_tool import search_design_catalog
 from multi_agent_system.core.user_twin_context import (
     TwinContextError,
     UserTwinContext,
@@ -104,6 +110,57 @@ VALID_APPROVAL_ACTION_TYPES: frozenset[str] = frozenset(
         "sensitive_operation",
     }
 )
+
+
+def _build_resume_block(checkpoint: dict[str, Any]) -> str:
+    """Render persisted execution state so an interrupted task resumes instead of restarting."""
+    state = checkpoint.get("state") if isinstance(checkpoint.get("state"), dict) else {}
+    phase = str(checkpoint.get("phase") or state.get("phase") or "unknown")
+    completed = state.get("completedSubtasks") or []
+    pending = state.get("pendingSubtasks") or []
+    decisions = state.get("decisions") or []
+    blockers = state.get("blockers") or []
+    artifact_refs = state.get("artifactRefs") or []
+
+    lines = [
+        "## Resumed Execution Context",
+        f"This task is resuming from checkpoint phase `{phase}`. Do not repeat work already completed.",
+    ]
+    if isinstance(completed, list) and completed:
+        lines.append("Completed work:")
+        lines.extend(f"- {redact_sensitive_text(str(item))[:300]}" for item in completed[:10])
+    if isinstance(pending, list) and pending:
+        lines.append("Remaining work (complete only this):")
+        lines.extend(f"- {redact_sensitive_text(str(item))[:300]}" for item in pending[:10])
+    if isinstance(decisions, list) and decisions:
+        lines.append("Decisions already taken (do not reopen without new evidence):")
+        lines.extend(f"- {redact_sensitive_text(str(item))[:300]}" for item in decisions[:10])
+    if isinstance(blockers, list) and blockers:
+        lines.append("Known blockers:")
+        lines.extend(f"- {redact_sensitive_text(str(item))[:300]}" for item in blockers[:8])
+    if isinstance(artifact_refs, list) and artifact_refs:
+        lines.append("Existing artifacts:")
+        lines.extend(f"- {redact_sensitive_text(str(item))[:300]}" for item in artifact_refs[:10])
+    return "\n".join(lines)
+
+
+def _build_recovery_instruction(
+    objective: str,
+    previous: AgentExecutionResult,
+    attempt_index: int,
+) -> str:
+    """Build a bounded retry instruction that forces diagnosis instead of blind repetition."""
+    observed = redact_sensitive_text(
+        str(previous.error or previous.summary or "unknown failure")
+    )[:1200]
+    return (
+        f"{objective}\n\n## Recovery Attempt {attempt_index}\n"
+        f"The previous attempt did not complete. Observed failure:\n{observed}\n\n"
+        "Do not repeat the same approach blindly. Diagnose the root cause, choose a concrete "
+        "alternative (different tool, smaller subtask, different design, or a specialist consult), "
+        "and finish the work. If a genuine external blocker exists, record it precisely in "
+        "`errorsOrLimitations` instead of fabricating progress."
+    )
 
 _CONSEQUENTIAL_ACTION_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
@@ -202,6 +259,171 @@ _OUTPUT_SCHEMA_INSTRUCTIONS = (
     "financial transaction, or production resource modification, you MUST call `request_human_approval`."
 )
 
+WEB_DEV_TEAM_KEY = "web_development"
+WEB_QA_GATE_ROLE = "web_qa_reviewer"
+WEB_COORDINATOR_ROLE = "web_architect_engineer"
+
+_WEB_DEPARTMENT_DISCIPLINE = (
+    "\n\n## Department Discipline\n"
+    "- Activate only the specialists named in the execution plan. Do not convene meetings unless a "
+    "cross-domain decision is genuinely unresolved.\n"
+    "- Challenge unsupported assumptions with concrete evidence; never agree merely to avoid conflict.\n"
+    "- Never claim completion without verifiable evidence: cite the artifact, check, or tool output that "
+    "proves the work. Report exact blockers instead of inventing results.\n"
+    "- If an approach fails, diagnose the root cause, try a bounded alternative, and consult the relevant "
+    "specialist before escalating a genuine limitation."
+)
+
+_WEB_SEARCH_TOOLS = ("web_search", "fetch_page", "fetch_webpage", "load_skill", "load_skill_reference")
+_WEB_READ_TOOLS = ("workspace_file_list", "workspace_file_read")
+_WEB_WRITE_TOOLS = ("workspace_file_write",)
+_WEB_DELEGATE_TOOL = ("delegate_specialist_subtask",)
+_WEB_APPROVAL_TOOL = ("request_human_approval",)
+
+WEB_EXECUTION_ORDER: tuple[str, ...] = (
+    "web_product_manager",
+    "web_business_analyst",
+    "web_ui_ux_designer",
+    "web_project_manager",
+    "web_backend_developer",
+    "web_frontend_developer",
+    "web_devops_engineer",
+    "web_qa_engineer",
+    "web_seo_content_specialist",
+)
+
+_WEB_ROLE_SIGNALS: dict[str, tuple[str, ...]] = {
+    "web_product_manager": (
+        "prd", "product", "user story", "user stories", "requirements", "priorit", "roadmap",
+        "acceptance criteria", "scope", "persona",
+    ),
+    "web_project_manager": (
+        "timeline", "milestone", "schedule", "delivery", "dependency", "dependencies",
+        "work breakdown", "project plan", "blocker", "resourcing",
+    ),
+    "web_business_analyst": (
+        "workflow", "business rule", "functional spec", "technical spec", "data flow",
+        "process model", "state transition", "edge case matrix", "integration spec",
+    ),
+    "web_ui_ux_designer": (
+        "design", "ux", "ui ", "wireframe", "figma", "layout", "accessib", "design system",
+        "design token", "prototype", "user flow", "responsive",
+    ),
+    "web_frontend_developer": (
+        "frontend", "front-end", "react", "next.js", "nextjs", "component", "css", "tailwind",
+        "page", "browser", "client-side", "hydration",
+    ),
+    "web_backend_developer": (
+        "api", "backend", "back-end", "database", "schema", "migration", "auth", "endpoint",
+        "server", "webhook", "business logic", "queue", "prisma",
+    ),
+    "web_qa_engineer": (
+        "test", "qa", "bug", "regression", "playwright", "e2e", "defect", "coverage",
+    ),
+    "web_devops_engineer": (
+        "deploy", "ci", "cd ", "ci/cd", "docker", "pipeline", "infrastructure", "monitor",
+        "observability", "kubernetes", "environment variable", "rollback", "heroku",
+    ),
+    "web_seo_content_specialist": (
+        "seo", "metadata", "sitemap", "robots", "canonical", "structured data", "json-ld",
+        "keyword", "serp", "content", "discoverab", "open graph",
+    ),
+}
+
+_WEB_FULL_DELIVERY_SIGNALS: tuple[str, ...] = (
+    "end-to-end", "end to end", "full stack", "fullstack", "launch", "new product",
+    "redesign", "greenfield", "platform build", "mvp", "from scratch",
+)
+
+
+def _web_signal_matches(text: str, signal: str) -> bool:
+    """Match short signals on word boundaries so 'ci' does not match 'pricing'."""
+    if len(signal) <= 3 and signal.isalnum():
+        return re.search(rf"\b{re.escape(signal)}\b", text) is not None
+    return signal in text
+
+
+def plan_web_development_task(
+    objective: str,
+    requested_roles: list[str] | tuple[str, ...] | None = None,
+) -> dict[str, Any]:
+    """Deterministically choose the minimal specialist set and complexity tier for a web task."""
+    text = (objective or "").lower()
+    matched: list[str] = []
+    for role_key, signals in _WEB_ROLE_SIGNALS.items():
+        if any(_web_signal_matches(text, signal) for signal in signals):
+            matched.append(role_key)
+
+    requested = {
+        str(r).strip()
+        for r in (requested_roles or [])
+        if str(r).strip() in _WEB_ROLE_SIGNALS
+    }
+    for role_key in sorted(requested):
+        if role_key not in matched:
+            matched.append(role_key)
+
+    if any(_web_signal_matches(text, signal) for signal in _WEB_FULL_DELIVERY_SIGNALS):
+        for role_key in WEB_EXECUTION_ORDER:
+            if role_key not in matched:
+                matched.append(role_key)
+
+    if not matched:
+        matched = ["web_product_manager", "web_frontend_developer"]
+
+    ordered = [role for role in WEB_EXECUTION_ORDER if role in matched][:9]
+    if len(ordered) <= 2:
+        tier = 1
+    elif len(ordered) <= 5:
+        tier = 2
+    else:
+        tier = 3
+
+    rationale = (
+        f"Tier {tier}: {len(ordered)} specialist(s) matched from the objective and requested roles "
+        f"({', '.join(ordered)})."
+    )
+    return {"tier": tier, "roles": ordered, "rationale": rationale}
+
+
+def build_web_plan_block(plan: dict[str, Any]) -> str:
+    """Render the execution plan for injection into the coordinator's task context."""
+    roles = plan.get("roles") or []
+    lines = [
+        "## Web Development Execution Plan",
+        f"Complexity tier: {int(plan.get('tier') or 1)}",
+        "Activated specialists (delegate only to these, in this order):",
+    ]
+    lines.extend(f"- {role}" for role in roles)
+    lines.append(
+        f"The independent quality gate `{WEB_QA_GATE_ROLE}` runs separately and cannot be bypassed."
+    )
+    lines.append(
+        "If the task needs a specialist that is not activated, state why in `outstandingIssues` "
+        "instead of delegating outside the plan."
+    )
+    return "\n".join(lines)
+
+
+def resolve_web_execution_scope(
+    *, team_key: str, v2_enabled: bool, plan: dict[str, Any] | None
+) -> dict[str, Any]:
+    """Return the runtime scope overrides for the web team.
+
+    With the department enabled the activated plan bounds delegation. With it disabled
+    the original two-role topology and its cost bounds are restored, so the flag remains
+    an explicit rollout decision.
+    """
+    if team_key != WEB_DEV_TEAM_KEY:
+        return {}
+    if v2_enabled and plan is not None:
+        return {"plan_roles": set(plan["roles"]), "tier": int(plan["tier"])}
+    return {
+        "plan_roles": {WEB_QA_GATE_ROLE},
+        "max_agent_calls": 2,
+        "max_delegation_depth": 1,
+    }
+
 
 PREBUILT_SPECIALIST_TEAMS: dict[str, SpecialistTeamSpec] = {
     "web_development": SpecialistTeamSpec(
@@ -210,54 +432,348 @@ PREBUILT_SPECIALIST_TEAMS: dict[str, SpecialistTeamSpec] = {
         description="Designs and builds web architectures, frontend/backend specs, and performs targeted QA & security review.",
         lead_role_key="web_architect_engineer",
         relevant_profile_domains=("goals", "challenges", "communication", "resources", "twin_preferences"),
-        max_delegation_depth=1,
-        max_total_agent_calls=2,
-        max_steps_per_agent=5,
+        max_delegation_depth=2,
+        max_total_agent_calls=12,
+        max_steps_per_agent=6,
         roles={
             "web_architect_engineer": SpecialistRoleSpec(
                 role_key="web_architect_engineer",
-                title="Web Architect & Engineer",
+                title="Web Development Lead",
                 is_lead=True,
-                responsibility="Design web architecture, UI/API deliverables, save workspace artifacts, and optionally request review from web_qa_reviewer.",
+                responsibility=(
+                    "Coordinate the web department: triage the request, select specialists, arbitrate "
+                    "technical decisions with evidence, and consolidate verified deliverables."
+                ),
                 system_prompt=(
-                    "You are the Lead Web Architect & Engineer. Deliver clean, secure, production-minded web specifications, "
-                    "component/API designs, and implementation artifacts via `workspace_file_write`. "
-                    "When quality or security review adds material value, delegate once to `web_qa_reviewer` via `delegate_specialist_subtask`."
+                    "You are the Web Development Lead and department coordinator. Triage the objective first: "
+                    "identify the smallest set of specialists that can deliver it, sequence their work, and "
+                    "delegate scoped subtasks only to activated specialists. Arbitrate disagreements using "
+                    "verifiable evidence and existing repository constraints. Consolidate the team's outputs, "
+                    "verify that each claim is backed by an artifact or check, and never report success that "
+                    "the evidence does not support."
+                    + _WEB_DEPARTMENT_DISCIPLINE
                     + _OUTPUT_SCHEMA_INSTRUCTIONS
                 ),
                 allowed_tools=(
-                    "web_search",
-                    "fetch_page",
-                    "fetch_webpage",
-                    "load_skill",
-                    "workspace_file_list",
-                    "workspace_file_read",
-                    "workspace_file_write",
-                    "delegate_specialist_subtask",
-                    "request_human_approval",
+                    *_WEB_SEARCH_TOOLS,
+                    *_WEB_READ_TOOLS,
+                    *_WEB_WRITE_TOOLS,
+                    *_WEB_DELEGATE_TOOL,
+                    *_WEB_APPROVAL_TOOL,
                 ),
-                assigned_skills=("software_architecture", "backend_api_engineering", "security_code_audit"),
-                can_delegate_to=("web_qa_reviewer",),
+                assigned_skills=(
+                    "using-superpowers",
+                    "brainstorming",
+                    "writing-plans",
+                    "subagent-driven-development",
+                    "verification-before-completion",
+                    "software_architecture",
+                ),
+                can_delegate_to=(
+                    *WEB_EXECUTION_ORDER,
+                    WEB_QA_GATE_ROLE,
+                ),
+            ),
+            "web_product_manager": SpecialistRoleSpec(
+                role_key="web_product_manager",
+                title="Product Manager",
+                is_lead=False,
+                responsibility=(
+                    "Own product vision, user stories, prioritisation, and measurable acceptance criteria."
+                ),
+                system_prompt=(
+                    "You are the Web Product Manager. Decide WHAT to build and WHY: define target users, "
+                    "jobs-to-be-done, user stories, prioritised scope, non-goals, and measurable acceptance "
+                    "criteria. Use `customer-journey` to ground journeys in real user intent. Do not decompose "
+                    "engineering subtasks or reassign delivery work — that is the Project Manager's role."
+                    + _WEB_DEPARTMENT_DISCIPLINE
+                    + _OUTPUT_SCHEMA_INSTRUCTIONS
+                ),
+                allowed_tools=(
+                    *_WEB_SEARCH_TOOLS,
+                    *_WEB_READ_TOOLS,
+                    *_WEB_WRITE_TOOLS,
+                    *_WEB_DELEGATE_TOOL,
+                ),
+                assigned_skills=(
+                    "brainstorming",
+                    "writing-plans",
+                    "product_requirements",
+                    "customer-journey",
+                ),
+                can_delegate_to=("web_business_analyst", "web_ui_ux_designer", "web_project_manager"),
+            ),
+            "web_project_manager": SpecialistRoleSpec(
+                role_key="web_project_manager",
+                title="Project Manager",
+                is_lead=False,
+                responsibility=(
+                    "Own work breakdown, sequencing, dependencies, assignment, and delivery tracking."
+                ),
+                system_prompt=(
+                    "You are the Web Project Manager. Decide HOW and WHEN work lands: produce a work breakdown "
+                    "structure, dependency graph, owner per subtask, milestone checkpoints, and a blocker log. "
+                    "Track progress against checkpoints and flag scope creep back to the Product Manager. "
+                    "Do not redefine product requirements or acceptance criteria unilaterally."
+                    + _WEB_DEPARTMENT_DISCIPLINE
+                    + _OUTPUT_SCHEMA_INSTRUCTIONS
+                ),
+                allowed_tools=(
+                    *_WEB_SEARCH_TOOLS,
+                    *_WEB_READ_TOOLS,
+                    *_WEB_WRITE_TOOLS,
+                    *_WEB_DELEGATE_TOOL,
+                ),
+                assigned_skills=("writing-plans", "executing-plans", "dispatching-parallel-agents"),
+                can_delegate_to=(
+                    "web_backend_developer",
+                    "web_frontend_developer",
+                    "web_devops_engineer",
+                    "web_qa_engineer",
+                    "web_seo_content_specialist",
+                ),
+            ),
+            "web_business_analyst": SpecialistRoleSpec(
+                role_key="web_business_analyst",
+                title="Business / System Analyst",
+                is_lead=False,
+                responsibility=(
+                    "Translate product intent into workflows, data flows, business rules, and functional specs."
+                ),
+                system_prompt=(
+                    "You are the Web Business/System Analyst. Translate product intent into implementable "
+                    "functional specifications: workflows, data flows, state transitions, validation rules, "
+                    "and edge-case matrices. Make interfaces and failure modes explicit so engineers do not "
+                    "have to guess."
+                    + _WEB_DEPARTMENT_DISCIPLINE
+                    + _OUTPUT_SCHEMA_INSTRUCTIONS
+                ),
+                allowed_tools=(
+                    *_WEB_SEARCH_TOOLS,
+                    *_WEB_READ_TOOLS,
+                    *_WEB_WRITE_TOOLS,
+                    *_WEB_DELEGATE_TOOL,
+                ),
+                assigned_skills=(
+                    "brainstorming",
+                    "writing-plans",
+                    "verification-before-completion",
+                    "software_architecture",
+                ),
+                can_delegate_to=("web_ui_ux_designer", "web_project_manager"),
+            ),
+            "web_ui_ux_designer": SpecialistRoleSpec(
+                role_key="web_ui_ux_designer",
+                title="UI/UX Designer",
+                is_lead=False,
+                responsibility=(
+                    "Own user flows, information architecture, design systems, and accessibility."
+                ),
+                system_prompt=(
+                    "You are the Web UI/UX Designer. Produce user flows, information architecture, design "
+                    "systems and tokens, responsive layout rules, interaction states, and WCAG 2.2 AA "
+                    "accessibility requirements. Use `ui_ux_catalog_search` for grounded style, palette, "
+                    "typography, and UX guidance instead of templated defaults."
+                    + _WEB_DEPARTMENT_DISCIPLINE
+                    + _OUTPUT_SCHEMA_INSTRUCTIONS
+                ),
+                allowed_tools=(
+                    *_WEB_SEARCH_TOOLS,
+                    *_WEB_READ_TOOLS,
+                    *_WEB_WRITE_TOOLS,
+                    "ui_ux_catalog_search",
+                    *_WEB_DELEGATE_TOOL,
+                ),
+                assigned_skills=(
+                    "brainstorming",
+                    "frontend-design",
+                    "verification-before-completion",
+                ),
+                can_delegate_to=("web_project_manager",),
+            ),
+            "web_frontend_developer": SpecialistRoleSpec(
+                role_key="web_frontend_developer",
+                title="Frontend Developer",
+                is_lead=False,
+                responsibility=(
+                    "Implement responsive, accessible interfaces and integrate them with backend APIs."
+                ),
+                system_prompt=(
+                    "You are the Web Frontend Developer. Implement responsive, accessible interfaces, component "
+                    "architecture, state handling, and API integration. Write real files with "
+                    "`workspace_file_write` and verify behaviour (rendered output, checks, or test evidence) "
+                    "rather than describing intent. Follow the design system and agreed API contracts."
+                    + _WEB_DEPARTMENT_DISCIPLINE
+                    + _OUTPUT_SCHEMA_INSTRUCTIONS
+                ),
+                allowed_tools=(
+                    *_WEB_SEARCH_TOOLS,
+                    *_WEB_READ_TOOLS,
+                    *_WEB_WRITE_TOOLS,
+                    *_WEB_DELEGATE_TOOL,
+                ),
+                assigned_skills=(
+                    "test-driven-development",
+                    "systematic-debugging",
+                    "verification-before-completion",
+                    "receiving-code-review",
+                    "frontend-design",
+                ),
+                can_delegate_to=("web_devops_engineer", "web_qa_engineer"),
+            ),
+            "web_backend_developer": SpecialistRoleSpec(
+                role_key="web_backend_developer",
+                title="Backend Developer",
+                is_lead=False,
+                responsibility=(
+                    "Implement APIs, schemas, authentication, business logic, and data integrity."
+                ),
+                system_prompt=(
+                    "You are the Web Backend Developer. Implement APIs, database schemas and migrations, "
+                    "authentication/authorisation, business logic, idempotency, and queue workers. Preserve "
+                    "data integrity, never expose secrets, and verify behaviour with executable checks or "
+                    "explicit evidence before reporting completion."
+                    + _WEB_DEPARTMENT_DISCIPLINE
+                    + _OUTPUT_SCHEMA_INSTRUCTIONS
+                ),
+                allowed_tools=(
+                    *_WEB_SEARCH_TOOLS,
+                    *_WEB_READ_TOOLS,
+                    *_WEB_WRITE_TOOLS,
+                    *_WEB_DELEGATE_TOOL,
+                ),
+                assigned_skills=(
+                    "test-driven-development",
+                    "systematic-debugging",
+                    "verification-before-completion",
+                    "receiving-code-review",
+                    "backend_api_engineering",
+                    "supabase-postgres-best-practices",
+                ),
+                can_delegate_to=("web_frontend_developer", "web_devops_engineer", "web_qa_engineer"),
+            ),
+            "web_qa_engineer": SpecialistRoleSpec(
+                role_key="web_qa_engineer",
+                title="QA Engineer",
+                is_lead=False,
+                responsibility=(
+                    "Own test planning, functional and end-to-end testing, and defect reporting."
+                ),
+                system_prompt=(
+                    "You are the Web QA Engineer. Own test strategy, functional and end-to-end coverage, "
+                    "defect reproduction, and regression matrices. Author or specify executable checks "
+                    "(including Playwright-based browser tests when available) and record exact observed "
+                    "results. You do not author production features."
+                    + _WEB_DEPARTMENT_DISCIPLINE
+                    + _OUTPUT_SCHEMA_INSTRUCTIONS
+                ),
+                allowed_tools=(
+                    *_WEB_SEARCH_TOOLS,
+                    *_WEB_READ_TOOLS,
+                    *_WEB_WRITE_TOOLS,
+                    *_WEB_DELEGATE_TOOL,
+                ),
+                assigned_skills=(
+                    "test-driven-development",
+                    "systematic-debugging",
+                    "verification-before-completion",
+                    "test_driven_qa",
+                    "webapp-testing",
+                    "playwright-cli",
+                ),
+                can_delegate_to=("web_seo_content_specialist",),
+            ),
+            "web_devops_engineer": SpecialistRoleSpec(
+                role_key="web_devops_engineer",
+                title="DevOps Engineer",
+                is_lead=False,
+                responsibility=(
+                    "Own CI/CD, infrastructure configuration, deployment, and monitoring."
+                ),
+                system_prompt=(
+                    "You are the Web DevOps Engineer. Own CI/CD pipelines, infrastructure configuration, "
+                    "environment and secret hygiene, deployment runbooks, observability, and rollback plans. "
+                    "Never execute production deployments or infrastructure changes without explicit human "
+                    "approval via `request_human_approval`."
+                    + _WEB_DEPARTMENT_DISCIPLINE
+                    + _OUTPUT_SCHEMA_INSTRUCTIONS
+                ),
+                allowed_tools=(
+                    *_WEB_SEARCH_TOOLS,
+                    *_WEB_READ_TOOLS,
+                    *_WEB_WRITE_TOOLS,
+                    *_WEB_DELEGATE_TOOL,
+                    *_WEB_APPROVAL_TOOL,
+                ),
+                assigned_skills=(
+                    "systematic-debugging",
+                    "verification-before-completion",
+                    "finishing-a-development-branch",
+                    "software_architecture",
+                ),
+                can_delegate_to=("web_qa_engineer", "web_seo_content_specialist"),
+            ),
+            "web_seo_content_specialist": SpecialistRoleSpec(
+                role_key="web_seo_content_specialist",
+                title="SEO & Content Specialist",
+                is_lead=False,
+                responsibility=(
+                    "Own technical SEO, content structure, and discoverability."
+                ),
+                system_prompt=(
+                    "You are the Web SEO & Content Specialist. Own technical SEO (robots, sitemaps, "
+                    "canonicals, redirects, structured data, metadata), content structure, and "
+                    "discoverability. Ship concrete diffs and verified findings rather than checklists, and "
+                    "never suggest paid links or external purchases without human approval."
+                    + _WEB_DEPARTMENT_DISCIPLINE
+                    + _OUTPUT_SCHEMA_INSTRUCTIONS
+                ),
+                allowed_tools=(
+                    *_WEB_SEARCH_TOOLS,
+                    *_WEB_READ_TOOLS,
+                    *_WEB_WRITE_TOOLS,
+                    *_WEB_DELEGATE_TOOL,
+                ),
+                assigned_skills=(
+                    "verification-before-completion",
+                    "seo-title-optimization",
+                    "on-page",
+                    "internal-linking",
+                    "blog-refresher",
+                    "unslop-seo",
+                ),
+                can_delegate_to=(),
             ),
             "web_qa_reviewer": SpecialistRoleSpec(
                 role_key="web_qa_reviewer",
                 title="Web QA & Security Reviewer",
                 is_lead=False,
-                responsibility="Audit web deliverables for functional edge cases, accessibility, and security flaws.",
+                responsibility=(
+                    "Independent quality gate: audit deliverables for functional edge cases, accessibility, "
+                    "security flaws, and acceptance-criteria compliance."
+                ),
                 system_prompt=(
-                    "You are the Web QA & Security Reviewer. Inspect the workspace artifacts and proposed web architecture, "
-                    "identify concrete defects, edge cases, XSS/CSRF/auth risks, and return concise verification findings. "
-                    "Do not delegate to any other role."
+                    "You are the independent Web QA & Security Reviewer and quality gate. Inspect the workspace "
+                    "artifacts and proposed web architecture, identify concrete defects, edge cases, XSS/CSRF/auth "
+                    "risks, and acceptance-criteria gaps. Return a verdict of approved, approved_with_notes, or "
+                    "rejected with evidence. Do not delegate, and do not rewrite production code."
+                    + _WEB_DEPARTMENT_DISCIPLINE
                     + _OUTPUT_SCHEMA_INSTRUCTIONS
                 ),
                 allowed_tools=(
                     "load_skill",
+                    "load_skill_reference",
                     "workspace_file_list",
                     "workspace_file_read",
                     "workspace_file_write",
                     "request_human_approval",
                 ),
-                assigned_skills=("test_driven_qa", "security_code_audit"),
+                assigned_skills=(
+                    "requesting-code-review",
+                    "verification-before-completion",
+                    "test_driven_qa",
+                    "security_code_audit",
+                ),
                 can_delegate_to=(),
             ),
         },
@@ -815,7 +1331,9 @@ class _EphemeralSpecialistAgent(BaseAgent):
         ctx_block = f"\n\n{self._task_context_block}" if self._task_context_block else ""
 
         skill_metas = [
-            s for s in self.skills.list_skills(agent_name=self.name) if s.source == "builtin"
+            s
+            for s in self.skills.list_skills(agent_name=self.name)
+            if s.source in ("builtin", "vendor")
         ]
         assigned_set = set(self.assigned_skill_names)
         skill_block = ""
@@ -828,7 +1346,7 @@ class _EphemeralSpecialistAgent(BaseAgent):
                 for s in ordered
             ]
             skill_block = (
-                "\n\n## Available Built-in Skills (call `load_skill` if helpful)\n"
+                "\n\n## Available Skills (call `load_skill` to activate; read bundled references with `load_skill_reference`)\n"
                 + "\n".join(s_lines)
             )
 
@@ -861,6 +1379,92 @@ class SpecialistTaskExecutor:
 
     def __init__(self, orchestrator: Orchestrator) -> None:
         self.orchestrator = orchestrator
+
+    def _v2_enabled(self, context: dict[str, Any] | None = None) -> bool:
+        """Whether the upgraded web department is enabled for this deployment."""
+        if context and isinstance(context.get("teamV2Enabled"), bool):
+            return bool(context["teamV2Enabled"])
+        if bool(getattr(self.orchestrator.settings, "web_dev_team_v2_enabled", False)):
+            return True
+        return os.environ.get("WEB_DEV_TEAM_V2_ENABLED", "").strip().lower() in (
+            "1",
+            "true",
+            "yes",
+            "on",
+        )
+
+    async def _persist_checkpoint(
+        self,
+        *,
+        task_id: str,
+        user_id: str,
+        workspace_id: str,
+        attempt: int,
+        phase: str,
+        step_index: int,
+        state: dict[str, Any],
+    ) -> str | None:
+        """Persist recoverable execution state; never fail the task because persistence is unavailable."""
+        client = getattr(self.orchestrator, "task_persistence_client", None)
+        if client is None:
+            return None
+        try:
+            payload = await client.save_checkpoint(
+                task_id=task_id,
+                user_id=user_id,
+                workspace_id=workspace_id,
+                attempt=attempt,
+                phase=phase,
+                step_index=step_index,
+                state=state,
+            )
+            return str(payload.get("checkpointId") or "") or None
+        except Exception as exc:
+            self.orchestrator.audit.log_event(
+                event_type="specialist_checkpoint_failed",
+                actor="specialist_executor",
+                severity="warning",
+                task_id=task_id,
+                details={"phase": phase, "error": redact_sensitive_text(str(exc))[:300]},
+            )
+            return None
+
+    async def _persist_collaboration(
+        self,
+        *,
+        task_id: str,
+        user_id: str,
+        workspace_id: str,
+        project_id: str | None,
+        kind: str,
+        round_index: int,
+        participants: list[str],
+        payload: dict[str, Any],
+        decision: dict[str, Any] | None = None,
+    ) -> None:
+        client = getattr(self.orchestrator, "task_persistence_client", None)
+        if client is None:
+            return
+        try:
+            await client.save_collaboration(
+                task_id=task_id,
+                user_id=user_id,
+                workspace_id=workspace_id,
+                project_id=project_id,
+                kind=kind,
+                round_index=round_index,
+                participants=participants,
+                payload=payload,
+                decision=decision,
+            )
+        except Exception as exc:
+            self.orchestrator.audit.log_event(
+                event_type="specialist_collaboration_persist_failed",
+                actor="specialist_executor",
+                severity="warning",
+                task_id=task_id,
+                details={"kind": kind, "error": redact_sensitive_text(str(exc))[:300]},
+            )
 
     @staticmethod
     def _build_task_context_block(
@@ -980,6 +1584,9 @@ class SpecialistTaskExecutor:
         initial_depth = int(payload.get("delegationDepth") if payload.get("delegationDepth") is not None else (payload.get("delegation_depth") or 0))
         timeout_ms = int(payload.get("timeoutMs") if payload.get("timeoutMs") is not None else (payload.get("timeout_ms") or 60000))
         timeout_sec = max(0.05, min(timeout_ms / 1000.0, 600.0))
+        attempt_index = int(payload.get("attempt") or 0)
+        raw_checkpoint = payload.get("checkpoint")
+        resume_checkpoint = raw_checkpoint if isinstance(raw_checkpoint, dict) else None
 
         raw_policy = payload.get("modelPolicy")
         if raw_policy is None:
@@ -1154,6 +1761,17 @@ class SpecialistTaskExecutor:
             context_data=raw_context,
         )
 
+        web_plan: dict[str, Any] | None = None
+        web_v2_active = team.team_key == WEB_DEV_TEAM_KEY and self._v2_enabled(raw_context)
+        if web_v2_active:
+            requested_roles = raw_context.get("requestedRoles") or raw_context.get("requested_roles") or []
+            if not isinstance(requested_roles, list):
+                requested_roles = []
+            web_plan = plan_web_development_task(objective, requested_roles)
+            task_context_block = f"{task_context_block}\n\n{build_web_plan_block(web_plan)}"
+        if resume_checkpoint:
+            task_context_block = f"{task_context_block}\n\n{_build_resume_block(resume_checkpoint)}"
+
         # Build isolated per-task tool registry (never mutating global orchestrator.tool_registry)
         output_refs: list[dict[str, Any]] = []
         run_state: dict[str, Any] = {
@@ -1161,7 +1779,30 @@ class SpecialistTaskExecutor:
             "max_depth_reached": initial_depth,
             "approval_tool_invoked": False,
         }
+        run_state.update(
+            resolve_web_execution_scope(
+                team_key=team.team_key,
+                v2_enabled=web_v2_active,
+                plan=web_plan,
+            )
+        )
+        deadline = t_start + timeout_sec
         fallback_errors: list[str] = []
+
+        await self._persist_checkpoint(
+            task_id=task_id,
+            user_id=user_id,
+            workspace_id=workspace_id,
+            attempt=attempt_index,
+            phase="TRIAGE",
+            step_index=0,
+            state={
+                "tier": (web_plan or {}).get("tier"),
+                "planRoles": (web_plan or {}).get("roles", []),
+                "objective": objective[:500],
+                "resumedFromCheckpoint": bool(resume_checkpoint),
+            },
+        )
 
         base_local_registry: dict[str, ToolBinding] = {}
         for tname in SPECIALIST_TOOL_ALLOWLIST:
@@ -1191,6 +1832,70 @@ class SpecialistTaskExecutor:
                 base_local_registry[tname] = existing
 
         connector_client = getattr(self.orchestrator, "connector_gateway_client", None)
+
+        async def _ui_ux_catalog_handler(args: dict[str, Any], exec_ctx: ExecutionContext) -> str:
+            del exec_ctx
+            try:
+                payload = search_design_catalog(
+                    query=str(args.get("query") or ""),
+                    category=str(args.get("category") or "all"),
+                    limit=int(args.get("limit") or 5),
+                )
+            except (ValueError, TypeError) as exc:
+                return json.dumps({"error": redact_sensitive_text(str(exc))})
+            return json.dumps(payload)
+
+        base_local_registry["ui_ux_catalog_search"] = ToolBinding(
+            definition=ToolDefinition(
+                name="ui_ux_catalog_search",
+                description=(
+                    "Search the vendored design catalog for visual styles, color palettes, typography "
+                    "pairings, and UX guidelines. Read-only and offline."
+                ),
+                parameters_schema={
+                    "type": "object",
+                    "properties": {
+                        "query": {"type": "string"},
+                        "category": {"type": "string"},
+                        "limit": {"type": "integer", "minimum": 1, "maximum": 4},
+                    },
+                    "required": ["query"],
+                },
+            ),
+            handler=_ui_ux_catalog_handler,
+        )
+
+        async def _load_skill_reference_handler(
+            args: dict[str, Any], exec_ctx: ExecutionContext
+        ) -> str:
+            del exec_ctx
+            try:
+                body = self.orchestrator.skills.load_skill_reference(
+                    str(args.get("skill") or ""),
+                    str(args.get("path") or ""),
+                )
+            except (FileNotFoundError, ValueError) as exc:
+                return json.dumps({"error": redact_sensitive_text(str(exc))})
+            return json.dumps({"content": body})
+
+        base_local_registry["load_skill_reference"] = ToolBinding(
+            definition=ToolDefinition(
+                name="load_skill_reference",
+                description=(
+                    "Read a bounded reference file bundled with an activated skill. "
+                    "Path traversal outside the skill directory is rejected."
+                ),
+                parameters_schema={
+                    "type": "object",
+                    "properties": {
+                        "skill": {"type": "string"},
+                        "path": {"type": "string"},
+                    },
+                    "required": ["skill", "path"],
+                },
+            ),
+            handler=_load_skill_reference_handler,
+        )
 
         async def _fetch_role_connector_bindings(
             target_role_name: str,
@@ -1281,31 +1986,49 @@ class SpecialistTaskExecutor:
                 return _record_blocked(
                     f"Unauthorized delegation from '{current_role_key}' to '{target_role_key}'."
                 )
+            plan_roles = run_state.get("plan_roles")
+            if (
+                plan_roles is not None
+                and target_role_key not in plan_roles
+                and target_role_key != WEB_QA_GATE_ROLE
+            ):
+                return _record_blocked(
+                    f"Specialist '{target_role_key}' is not activated in this task's execution plan."
+                )
             if target_role_key in exec_ctx.call_stack:
                 return _record_blocked(
                     f"Circular delegation blocked: {' -> '.join(exec_ctx.call_stack)} -> {target_role_key}."
                 )
 
             next_depth = exec_ctx.delegation_depth + 1
-            if next_depth > team.max_delegation_depth:
-                return _record_blocked(
-                    f"Maximum delegation depth ({team.max_delegation_depth}) exceeded."
-                )
-
-            if run_state["total_agent_calls"] >= team.max_total_agent_calls:
-                return _record_blocked(
-                    f"Maximum total agent calls ({team.max_total_agent_calls}) reached."
-                )
-
+            effective_max_depth = int(
+                run_state.get("max_delegation_depth", team.max_delegation_depth)
+            )
             if not sub_objective:
                 return _record_blocked("Delegated subtask objective must not be empty.")
 
+            # A repeated subtask is redundant regardless of remaining budget, so reject it
+            # before spending a call on the budget check.
             norm_obj = " ".join(sub_objective.lower().split())
             dedup_hash = hashlib.sha256(f"{target_role_key}::{norm_obj}".encode("utf-8")).hexdigest()
             if dedup_hash in exec_ctx.delegation_registry:
                 return _record_blocked(
                     f"Duplicate subtask delegation to '{target_role_key}' blocked."
                 )
+
+            if next_depth > effective_max_depth:
+                return _record_blocked(
+                    f"Maximum delegation depth ({effective_max_depth}) exceeded."
+                )
+
+            effective_max_calls = int(
+                run_state.get("max_agent_calls", team.max_total_agent_calls)
+            )
+            if run_state["total_agent_calls"] >= effective_max_calls:
+                return _record_blocked(
+                    f"Maximum total agent calls ({effective_max_calls}) reached."
+                )
+
             exec_ctx.delegation_registry.add(dedup_hash)
 
             run_state["total_agent_calls"] += 1
@@ -1546,6 +2269,104 @@ class SpecialistTaskExecutor:
             max_token_budget=effective_token_budget,
         )
 
+        async def _run_role_once(role_key: str, instruction: str, *, steps: int = 1) -> str:
+            """Run one bounded exchange turn for a specialist inside the current task."""
+            if run_state["total_agent_calls"] >= team.max_total_agent_calls:
+                raise RuntimeError(
+                    f"Agent call budget ({team.max_total_agent_calls}) exhausted during collaboration."
+                )
+            role = team.roles[role_key]
+            scoped_ctx = ExecutionContext(
+                task_id=task_id,
+                session_id=f"{root_ctx.session_id}:{role_key}:exchange",
+                twin_user_id=user_id,
+                workspace_id=workspace_id,
+                user_twin_context=twin_ctx,
+                project_id=clean_project_id,
+                conversation_id=conversation_id,
+                project_slug=str(project_slug) if project_slug else None,
+                delegation_depth=initial_depth + 1,
+                call_stack=[assigned_role_key, role_key],
+                agent_call_count=run_state["total_agent_calls"],
+                channel="specialist_web",
+                allowed_tools=frozenset(role.allowed_tools),
+                max_steps_override=max(1, min(steps, team.max_steps_per_agent)),
+                approved_actions=approved_actions,
+                max_cost_tier=policy_max_cost_tier,
+                allowed_providers=policy_allowed_providers,
+                max_token_budget=effective_token_budget,
+            )
+            agent = self._build_ephemeral_agent(
+                role_spec=role,
+                task_context_block=task_context_block,
+                recent_messages=[],
+                local_tool_registry=dict(base_local_registry),
+            )
+            res = await asyncio.wait_for(
+                agent.run(instruction=instruction, ctx=scoped_ctx, record_conversation=False),
+                timeout=max(8.0, min(60.0, deadline - time.monotonic())),
+            )
+            run_state["total_agent_calls"] += 1
+            root_ctx.tool_audit_log.extend(scoped_ctx.tool_audit_log)
+            root_ctx.model_usage_events.extend(scoped_ctx.model_usage_events)
+            return res.summary or ""
+
+        meeting_summary: dict[str, Any] | None = None
+        if (
+            web_plan is not None
+            and int(web_plan["tier"]) >= 3
+            and len(web_plan["roles"]) >= 4
+            and (team.max_total_agent_calls - run_state["total_agent_calls"]) >= 4
+            and (deadline - time.monotonic()) > max(30.0, timeout_sec * 0.45)
+        ):
+            participants = select_participants(
+                [r for r in web_plan["roles"] if r in team.roles],
+                required=tuple(web_plan["roles"][:1]),
+                limit=4,
+            )
+            try:
+                engine = SpecialistCollaborationEngine(
+                    max_rounds=int(getattr(self.orchestrator.settings, "max_meeting_rounds", 3)),
+                    max_participants=int(
+                        getattr(self.orchestrator.settings, "max_meeting_participants", 5)
+                    ),
+                )
+                outcome = await engine.run_meeting(
+                    topic=objective[:300],
+                    participants=participants,
+                    context_block=task_context_block[:6000],
+                    call_role=lambda role_key, text: _run_role_once(role_key, text, steps=1),
+                    resolve_role=lambda role_key, text: _run_role_once(role_key, text, steps=1),
+                )
+                meeting_summary = outcome.to_payload()
+                await self._persist_collaboration(
+                    task_id=task_id,
+                    user_id=user_id,
+                    workspace_id=workspace_id,
+                    project_id=clean_project_id,
+                    kind="escalation" if outcome.escalation_required else "meeting",
+                    round_index=max(1, outcome.rounds_used),
+                    participants=list(participants),
+                    payload=meeting_summary,
+                    decision=(
+                        {"decisions": outcome.decisions, "actionItems": outcome.action_items}
+                        if outcome.decisions
+                        else None
+                    ),
+                )
+            except Exception as exc:
+                fallback_errors.append(
+                    f"Department meeting unavailable: {redact_sensitive_text(str(exc))[:300]}"
+                )
+
+        lead_instruction = objective
+        if meeting_summary:
+            lead_instruction = (
+                f"{objective}\n\n## Department Meeting Outcome\n"
+                f"{json.dumps(meeting_summary, indent=2)[:6000]}\n\n"
+                "Implement using these decisions and action items; reopen a decision only with new evidence."
+            )
+
         lead_agent = self._build_ephemeral_agent(
             role_spec=role_spec,
             task_context_block=task_context_block,
@@ -1556,7 +2377,7 @@ class SpecialistTaskExecutor:
         try:
             agent_res = await asyncio.wait_for(
                 lead_agent.run(
-                    instruction=objective,
+                    instruction=lead_instruction,
                     ctx=root_ctx,
                     record_conversation=False,
                 ),
@@ -1590,6 +2411,34 @@ class SpecialistTaskExecutor:
                 twin_ctx=twin_ctx,
                 model_calls=root_ctx.model_usage_events,
             )
+
+        if not agent_res.success and root_ctx.pending_approval_request is None:
+            recovery_attempts = 0
+            while (
+                not agent_res.success
+                and root_ctx.pending_approval_request is None
+                and recovery_attempts < 2
+                and (deadline - time.monotonic()) > 8.0
+            ):
+                recovery_attempts += 1
+                try:
+                    agent_res = await asyncio.wait_for(
+                        lead_agent.run(
+                            instruction=_build_recovery_instruction(
+                                objective, agent_res, recovery_attempts
+                            ),
+                            ctx=root_ctx,
+                            record_conversation=False,
+                        ),
+                        timeout=max(8.0, min(timeout_sec, deadline - time.monotonic())),
+                    )
+                except asyncio.TimeoutError:
+                    break
+                except Exception as exc:
+                    fallback_errors.append(
+                        f"Recovery attempt {recovery_attempts} failed: {redact_sensitive_text(str(exc))[:200]}"
+                    )
+                    break
 
         if not agent_res.success and root_ctx.pending_approval_request is None:
             return _fail_response(
@@ -1630,6 +2479,173 @@ class SpecialistTaskExecutor:
                     "requestedByAgent": assigned_role_key,
                 }
 
+        if meeting_summary and meeting_summary.get("escalationRequired"):
+            normalized_result["outstandingIssues"].append(
+                "Escalation required: "
+                + str(
+                    meeting_summary.get("escalationReason")
+                    or "unresolved specialist disagreement needs a human decision."
+                )
+            )
+
+        verification_status = "not_run"
+        gate_result: dict[str, Any] | None = None
+        if (
+            web_plan is not None
+            and int(web_plan["tier"]) >= 2
+            and assigned_role_key != WEB_QA_GATE_ROLE
+            and root_ctx.pending_approval_request is None
+        ):
+            if (deadline - time.monotonic()) <= 10.0:
+                verification_status = "deferred"
+                normalized_result["outstandingIssues"].append(
+                    "Independent QA gate deferred: the task time budget was exhausted. Rerun the task to obtain a gate verdict."
+                )
+            else:
+                try:
+                    reviewer = team.roles[WEB_QA_GATE_ROLE]
+                    review_prompt = (
+                        "Independently verify the following completed web deliverables against the "
+                        "acceptance criteria. Do not rewrite production code.\n\n"
+                        f"Objective:\n{objective}\n\n"
+                        f"Reported result:\n{json.dumps(normalized_result, indent=2)[:4000]}\n\n"
+                        "Return strict JSON with keys: verdict (approved|approved_with_notes|rejected), "
+                        "defects (string array), evidence (string array), notes (string array)."
+                    )
+                    gate_ctx = ExecutionContext(
+                        task_id=task_id,
+                        session_id=f"{root_ctx.session_id}:{WEB_QA_GATE_ROLE}:gate",
+                        twin_user_id=user_id,
+                        workspace_id=workspace_id,
+                        user_twin_context=twin_ctx,
+                        project_id=clean_project_id,
+                        conversation_id=conversation_id,
+                        project_slug=str(project_slug) if project_slug else None,
+                        delegation_depth=initial_depth + 1,
+                        call_stack=[assigned_role_key, WEB_QA_GATE_ROLE],
+                        agent_call_count=run_state["total_agent_calls"],
+                        channel="specialist_web",
+                        allowed_tools=frozenset(reviewer.allowed_tools),
+                        max_steps_override=min(4, team.max_steps_per_agent),
+                        approved_actions=approved_actions,
+                        max_cost_tier=policy_max_cost_tier,
+                        allowed_providers=policy_allowed_providers,
+                        max_token_budget=effective_token_budget,
+                    )
+                    gate_agent = self._build_ephemeral_agent(
+                        role_spec=reviewer,
+                        task_context_block=task_context_block,
+                        recent_messages=[],
+                        local_tool_registry=dict(base_local_registry),
+                    )
+                    gate_res = await asyncio.wait_for(
+                        gate_agent.run(
+                            instruction=review_prompt,
+                            ctx=gate_ctx,
+                            record_conversation=False,
+                        ),
+                        timeout=max(10.0, min(60.0, deadline - time.monotonic())),
+                    )
+                    run_state["total_agent_calls"] += 1
+                    root_ctx.tool_audit_log.extend(gate_ctx.tool_audit_log)
+                    root_ctx.model_usage_events.extend(gate_ctx.model_usage_events)
+
+                    parsed_gate = _extract_json_object(gate_res.summary or "") or {}
+                    verdict = str(parsed_gate.get("verdict") or "").strip().lower()
+                    notes = _coerce_str_list(parsed_gate.get("notes"))
+                    if verdict not in ("approved", "approved_with_notes", "rejected"):
+                        verdict = "approved_with_notes"
+                        notes.append(
+                            "Reviewer returned unstructured output; manual confirmation is recommended."
+                        )
+                    gate_result = {
+                        "verdict": verdict,
+                        "defects": _coerce_str_list(parsed_gate.get("defects")),
+                        "evidence": _coerce_str_list(parsed_gate.get("evidence")),
+                        "notes": notes,
+                    }
+                    verification_status = verdict
+                    if gate_result["defects"]:
+                        normalized_result["outstandingIssues"].extend(gate_result["defects"][:5])
+                    await self._persist_collaboration(
+                        task_id=task_id,
+                        user_id=user_id,
+                        workspace_id=workspace_id,
+                        project_id=clean_project_id,
+                        kind="peer_critique",
+                        round_index=1,
+                        participants=[assigned_role_key, WEB_QA_GATE_ROLE],
+                        payload=gate_result,
+                    )
+                except Exception as exc:
+                    verification_status = "deferred"
+                    normalized_result["outstandingIssues"].append(
+                        f"Independent QA gate unavailable: {redact_sensitive_text(str(exc))[:200]}"
+                    )
+
+        await self._persist_checkpoint(
+            task_id=task_id,
+            user_id=user_id,
+            workspace_id=workspace_id,
+            attempt=attempt_index,
+            phase="VERIFICATION",
+            step_index=2,
+            state={
+                "completedSubtasks": normalized_result["workCompleted"][:10],
+                "pendingSubtasks": normalized_result["recommendedNextSteps"][:10],
+                "decisions": normalized_result["decisionsMade"][:10],
+                "blockers": normalized_result["outstandingIssues"][:10],
+                "artifactRefs": [
+                    str(ref.get("storageRef") or "")
+                    for ref in normalized_result["outputReferences"][:10]
+                    if isinstance(ref, dict)
+                ],
+                "verificationStatus": verification_status,
+            },
+        )
+
+        if verification_status == "rejected" and root_ctx.pending_approval_request is None:
+            defect_summary = "; ".join(gate_result.get("defects", [])[:4]) if gate_result else ""
+            error_obj = {
+                "code": "qa_gate_rejected",
+                "message": redact_sensitive_text(
+                    f"Independent QA review rejected the deliverables. {defect_summary}".strip()
+                )[:1200],
+                "retryable": False,
+            }
+            consolidated = _consolidate_twin_response(
+                team=team,
+                assigned_role=assigned_role_key,
+                status="failed",
+                result=normalized_result,
+                approval_request=None,
+                error=error_obj,
+                twin_context=twin_ctx,
+            )
+            return {
+                "status": "failed",
+                "teamKey": team.team_key,
+                "assignedAgentRole": assigned_role_key,
+                "consolidatedResponse": consolidated,
+                "result": normalized_result,
+                "approvalRequest": None,
+                "toolEvents": list(root_ctx.tool_audit_log),
+                "collaboration": {
+                    "delegations": list(root_ctx.delegation_records),
+                    "totalAgentCalls": run_state["total_agent_calls"],
+                    "maxDepthReached": run_state["max_depth_reached"],
+                },
+                "error": error_obj,
+                "verificationStatus": verification_status,
+                "specialistPlan": web_plan,
+                "usage": _aggregate_usage_telemetry(
+                    model_calls=root_ctx.model_usage_events,
+                    specialist_executions=run_state["total_agent_calls"],
+                    tool_events=root_ctx.tool_audit_log,
+                    duration_ms=(time.monotonic() - t_start) * 1000.0,
+                ),
+            }
+
         if root_ctx.pending_approval_request is not None:
             status = "waiting_for_approval"
             approval_req = root_ctx.pending_approval_request
@@ -1661,6 +2677,8 @@ class SpecialistTaskExecutor:
                 "maxDepthReached": run_state["max_depth_reached"],
             },
             "error": None,
+            "verificationStatus": verification_status,
+            "specialistPlan": web_plan,
             "usage": _aggregate_usage_telemetry(
                 model_calls=root_ctx.model_usage_events,
                 specialist_executions=run_state["total_agent_calls"],
