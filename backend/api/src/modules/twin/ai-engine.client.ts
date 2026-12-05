@@ -80,7 +80,15 @@ export interface SpecialistTaskExecuteRequest {
     documentRefs: string[];
     notes: string | null;
     allowCollaboration: boolean;
+    requestedRoles?: string[];
+    teamV2Enabled?: boolean;
   };
+  checkpoint?: {
+    attempt: number;
+    phase: string;
+    stepIndex: number;
+    state: Record<string, unknown>;
+  } | null;
   approvedActions: ApprovalActionType[];
   attempt: number;
   delegationDepth: number;
@@ -115,7 +123,7 @@ export interface SpecialistApprovalRequestPayload {
 }
 
 export interface SpecialistTaskExecuteResponse {
-  status: "completed" | "waiting_for_approval" | "failed";
+  status: "completed" | "waiting_for_approval" | "failed" | "checkpoint_yield";
   teamKey: string;
   assignedAgentRole: string;
   consolidatedResponse?: string | null;
@@ -124,6 +132,8 @@ export interface SpecialistTaskExecuteResponse {
   toolEvents?: SpecialistToolEventPayload[];
   collaboration?: SpecialistCollaborationEventPayload[];
   usage?: AiEngineUsagePayload;
+  verificationStatus?: string | null;
+  specialistPlan?: Record<string, unknown> | null;
   error?: {
     code: string;
     message: string;

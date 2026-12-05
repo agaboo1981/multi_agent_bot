@@ -93,7 +93,9 @@ async function start(): Promise<void> {
   const specialistTaskWorker = createSpecialistTaskWorker(
     prisma,
     aiClient,
-    env.REDIS_URL
+    env.REDIS_URL,
+    undefined,
+    specialistTaskQueue
   );
   const billingWorker = createBillingWorker(prisma, env.REDIS_URL);
   const fileProcessingWorker = createFileProcessingWorker(prisma, storage, env.REDIS_URL);

@@ -2,6 +2,7 @@ import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
 import { z } from "zod";
 import { AppError } from "../../shared/errors.js";
+import { redactJsonDetails, redactSensitiveText } from "../../shared/secret-guard.js";
 import { getOnboardingState } from "../onboarding/onboarding.service.js";
 import { getStructuredProfile } from "../profile/profile.service.js";
 import { buildProjectContext } from "../projects/projects.service.js";
@@ -29,12 +30,54 @@ const projectContextParamsSchema = z.object({
   projectId: z.string().uuid(),
 });
 
+const taskParamsSchema = z.object({
+  taskId: z.string().uuid(),
+});
+
+const checkpointOwnerQuerySchema = z.object({
+  userId: z.string().uuid(),
+  workspaceId: z.string().uuid(),
+});
+
+const checkpointBodySchema = checkpointOwnerQuerySchema.extend({
+  attempt: z.number().int().min(0).max(50),
+  phase: z.string().trim().min(1).max(64),
+  stepIndex: z.number().int().min(0).max(500),
+  state: z.record(z.unknown()).default({}),
+});
+
+const collaborationBodySchema = checkpointOwnerQuerySchema.extend({
+  projectId: z.string().uuid().nullable().optional(),
+  kind: z.enum(["meeting", "peer_critique", "decision", "escalation", "handover"]),
+  round: z.number().int().min(1).max(10).default(1),
+  participants: z.array(z.string().trim().min(1).max(100)).max(6).default([]),
+  payload: z.record(z.unknown()).default({}),
+  decision: z
+    .object({
+      title: z.string().trim().max(200).optional(),
+      decision: z.string().trim().max(4000).optional(),
+      rationale: z.string().trim().max(4000).optional(),
+    })
+    .optional(),
+});
+
 export function registerInternalRoutes(
   app: FastifyInstance,
   prisma: PrismaClient,
   authenticateInternal: preHandlerHookHandler,
   runtime: ConnectorRuntimeOptions = {}
 ): void {
+  async function requireOwnedTask(taskId: string, userId: string, workspaceId: string) {
+    const task = await prisma.specialistTask.findFirst({
+      where: { id: taskId, userId, workspaceId },
+      select: { id: true, projectId: true },
+    });
+    if (!task) {
+      throw new AppError(404, "task_not_found", "Specialist task not found.");
+    }
+    return task;
+  }
+
   app.get(
     "/internal/v1/users/:userId/twin-context",
     { preHandler: authenticateInternal },
@@ -133,6 +176,164 @@ export function registerInternalRoutes(
               checkInFrequencyDays: 7,
             },
       };
+    }
+  );
+
+  app.post(
+    "/internal/v1/tasks/:taskId/checkpoints",
+    { preHandler: authenticateInternal },
+    async (request, reply) => {
+      const { taskId } = taskParamsSchema.parse(request.params);
+      const body = checkpointBodySchema.parse(request.body ?? {});
+      await requireOwnedTask(taskId, body.userId, body.workspaceId);
+
+      const stateJson = redactJsonDetails(body.state) as object;
+      const checkpoint = await prisma.taskCheckpoint.upsert({
+        where: {
+          taskId_attempt_stepIndex: {
+            taskId,
+            attempt: body.attempt,
+            stepIndex: body.stepIndex,
+          },
+        },
+        create: {
+          taskId,
+          userId: body.userId,
+          workspaceId: body.workspaceId,
+          attempt: body.attempt,
+          phase: body.phase,
+          stepIndex: body.stepIndex,
+          stateJson,
+        },
+        update: {
+          phase: body.phase,
+          stateJson,
+        },
+      });
+
+      await prisma.taskEvent.create({
+        data: {
+          taskId,
+          userId: body.userId,
+          workspaceId: body.workspaceId,
+          eventType: "checkpoint_saved",
+          actor: "specialist_executor",
+          fromStatus: null,
+          toStatus: null,
+          attempt: body.attempt,
+          detailsJson: {
+            checkpointId: checkpoint.id,
+            phase: checkpoint.phase,
+            stepIndex: checkpoint.stepIndex,
+          },
+        },
+      });
+
+      return reply.code(201).send({
+        checkpointId: checkpoint.id,
+        phase: checkpoint.phase,
+        stepIndex: checkpoint.stepIndex,
+      });
+    }
+  );
+
+  app.get(
+    "/internal/v1/tasks/:taskId/checkpoints/latest",
+    { preHandler: authenticateInternal },
+    async (request) => {
+      const { taskId } = taskParamsSchema.parse(request.params);
+      const { userId, workspaceId } = checkpointOwnerQuerySchema.parse(request.query);
+      await requireOwnedTask(taskId, userId, workspaceId);
+
+      const checkpoint = await prisma.taskCheckpoint.findFirst({
+        where: { taskId, userId, workspaceId },
+        orderBy: [{ createdAt: "desc" }],
+      });
+
+      return {
+        checkpoint: checkpoint
+          ? {
+              id: checkpoint.id,
+              attempt: checkpoint.attempt,
+              phase: checkpoint.phase,
+              stepIndex: checkpoint.stepIndex,
+              state: checkpoint.stateJson,
+              createdAt: checkpoint.createdAt.toISOString(),
+            }
+          : null,
+      };
+    }
+  );
+
+  app.post(
+    "/internal/v1/tasks/:taskId/collaborations",
+    { preHandler: authenticateInternal },
+    async (request, reply) => {
+      const { taskId } = taskParamsSchema.parse(request.params);
+      const body = collaborationBodySchema.parse(request.body ?? {});
+      const task = await requireOwnedTask(taskId, body.userId, body.workspaceId);
+
+      let projectDecisionId: string | null = null;
+      const projectId = body.projectId ?? task.projectId ?? null;
+      const decisionTitle = body.decision?.title ?? null;
+      const decisionText = body.decision?.decision ?? null;
+
+      if (body.kind === "decision" && projectId && decisionTitle && decisionText) {
+        const project = await prisma.project.findFirst({
+          where: { id: projectId, workspaceId: body.workspaceId },
+          select: { id: true },
+        });
+        if (project) {
+          const decision = await prisma.projectDecision.create({
+            data: {
+              projectId: project.id,
+              workspaceId: body.workspaceId,
+              userId: body.userId,
+              title: redactSensitiveText(decisionTitle).slice(0, 200),
+              decision: redactSensitiveText(decisionText),
+              rationale: body.decision?.rationale
+                ? redactSensitiveText(body.decision.rationale)
+                : null,
+            },
+          });
+          projectDecisionId = decision.id;
+        }
+      }
+
+      const record = await prisma.taskCollaborationRecord.create({
+        data: {
+          taskId,
+          userId: body.userId,
+          workspaceId: body.workspaceId,
+          projectId,
+          kind: body.kind,
+          round: body.round,
+          participantsJson: body.participants as object,
+          payloadJson: redactJsonDetails(body.payload) as object,
+          projectDecisionId,
+        },
+      });
+
+      await prisma.taskEvent.create({
+        data: {
+          taskId,
+          userId: body.userId,
+          workspaceId: body.workspaceId,
+          eventType: "collaboration_recorded",
+          actor: "specialist_executor",
+          fromStatus: null,
+          toStatus: null,
+          attempt: null,
+          detailsJson: {
+            recordId: record.id,
+            kind: record.kind,
+            round: record.round,
+            projectDecisionId,
+          },
+        },
+      });
+
+      return reply.code(201).send({ recordId: record.id, projectDecisionId });
     }
   );
 

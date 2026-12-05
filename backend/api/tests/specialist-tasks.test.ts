@@ -96,6 +96,8 @@ describe("Milestone 6 — Specialist Teams, Task Control Plane & Approvals", () 
   const addMock = vi.fn(async () => ({ id: "mock-job" }));
 
   beforeAll(async () => {
+    // This suite asserts the expanded web department catalog.
+    process.env.WEB_DEV_TEAM_V2_ENABLED = "true";
     prisma = createTestPrisma();
     await prisma.$connect();
     await resetDatabase(prisma);
@@ -153,16 +155,26 @@ describe("Milestone 6 — Specialist Teams, Task Control Plane & Approvals", () 
     const web = teams.find((t) => t.key === "web_development")!;
     expect(web.agents.map((a) => a.roleKey)).toEqual([
       "web_architect_engineer",
+      "web_product_manager",
+      "web_project_manager",
+      "web_business_analyst",
+      "web_ui_ux_designer",
+      "web_frontend_developer",
+      "web_backend_developer",
+      "web_qa_engineer",
+      "web_devops_engineer",
+      "web_seo_content_specialist",
       "web_qa_reviewer",
     ]);
     expect(web.limits).toMatchObject({
-      maxDelegationDepth: 1,
-      maxStepsPerAgent: 5,
-      maxTotalAgentCalls: 2,
+      maxDelegationDepth: 2,
+      maxStepsPerAgent: 6,
+      maxTotalAgentCalls: 12,
       timeoutMs: 90000,
-      maxTokenBudget: 32000,
-      maxAttempts: 3,
+      maxTokenBudget: 64000,
+      maxAttempts: 4,
     });
+    expect(web.agents.filter((a) => a.isLead)).toHaveLength(1);
 
     const marketing = teams.find((t) => t.key === "marketing_strategy")!;
     expect(marketing.agents.map((a) => a.roleKey)).toEqual(["marketing_strategist"]);

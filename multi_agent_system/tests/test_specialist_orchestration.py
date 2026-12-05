@@ -114,12 +114,28 @@ def test_prebuilt_specialist_teams_catalog_invariants() -> None:
 
     web = PREBUILT_SPECIALIST_TEAMS["web_development"]
     assert web.lead_role_key == "web_architect_engineer"
-    assert set(web.roles.keys()) == {"web_architect_engineer", "web_qa_reviewer"}
-    assert web.roles["web_architect_engineer"].can_delegate_to == ("web_qa_reviewer",)
+    assert set(web.roles.keys()) == {
+        "web_architect_engineer",
+        "web_product_manager",
+        "web_project_manager",
+        "web_business_analyst",
+        "web_ui_ux_designer",
+        "web_frontend_developer",
+        "web_backend_developer",
+        "web_qa_engineer",
+        "web_devops_engineer",
+        "web_seo_content_specialist",
+        "web_qa_reviewer",
+    }
+    assert "web_qa_reviewer" in web.roles["web_architect_engineer"].can_delegate_to
+    assert "web_product_manager" in web.roles["web_architect_engineer"].can_delegate_to
     assert web.roles["web_qa_reviewer"].can_delegate_to == ()
-    assert web.max_delegation_depth == 1
-    assert web.max_total_agent_calls == 2
-    assert web.max_steps_per_agent == 5
+    assert web.max_delegation_depth == 2
+    assert web.max_total_agent_calls == 12
+    assert web.max_steps_per_agent == 6
+    for role_key, role in web.roles.items():
+        for target in role.can_delegate_to:
+            assert target in web.roles, f"{role_key} delegates to unknown role {target}"
 
     app = PREBUILT_SPECIALIST_TEAMS["app_development"]
     assert app.lead_role_key == "mobile_app_engineer"

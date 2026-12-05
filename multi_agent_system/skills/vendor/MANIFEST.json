@@ -1,0 +1,317 @@
+{
+  "generatedAt": "2026-12-04T18:05:01.464553+00:00",
+  "skills": [
+    {
+      "allowedAgents": [
+        "*"
+      ],
+      "license": "MIT",
+      "name": "using-superpowers",
+      "pack": "superpowers",
+      "securityReviewed": true,
+      "sha256": "82c5c8866ad7f5dd4440ce66bd7806ba48a2f13771beae5cf112e53f08fe36ba",
+      "sourceRepo": "https://github.com/obra/superpowers",
+      "upstreamCommit": "22f0b463e7a5e579904dd6211a520321035526f7",
+      "upstreamPath": "skills/using-superpowers/SKILL.md"
+    },
+    {
+      "allowedAgents": [
+        "web_architect_engineer",
+        "web_product_manager",
+        "web_business_analyst",
+        "web_ui_ux_designer"
+      ],
+      "license": "MIT",
+      "name": "brainstorming",
+      "pack": "superpowers",
+      "securityReviewed": true,
+      "sha256": "2c9ca71f94886f9ca9f4aef055f7cafb3e1a9bdf3aeebf8f4cb547c69405d207",
+      "sourceRepo": "https://github.com/obra/superpowers",
+      "upstreamCommit": "22f0b463e7a5e579904dd6211a520321035526f7",
+      "upstreamPath": "skills/brainstorming/SKILL.md"
+    },
+    {
+      "allowedAgents": [
+        "web_architect_engineer",
+        "web_product_manager",
+        "web_project_manager",
+        "web_business_analyst"
+      ],
+      "license": "MIT",
+      "name": "writing-plans",
+      "pack": "superpowers",
+      "securityReviewed": true,
+      "sha256": "a6c67c1900064347c2a329990dd3c555657c51c3ec53b259a08aa01a2c26139a",
+      "sourceRepo": "https://github.com/obra/superpowers",
+      "upstreamCommit": "22f0b463e7a5e579904dd6211a520321035526f7",
+      "upstreamPath": "skills/writing-plans/SKILL.md"
+    },
+    {
+      "allowedAgents": [
+        "web_project_manager"
+      ],
+      "license": "MIT",
+      "name": "executing-plans",
+      "pack": "superpowers",
+      "securityReviewed": true,
+      "sha256": "deaf176fa179827e80f2ea3101db3ea90fdf562ebef340eba761e4687940f5f5",
+      "sourceRepo": "https://github.com/obra/superpowers",
+      "upstreamCommit": "22f0b463e7a5e579904dd6211a520321035526f7",
+      "upstreamPath": "skills/executing-plans/SKILL.md"
+    },
+    {
+      "allowedAgents": [
+        "web_architect_engineer",
+        "web_project_manager"
+      ],
+      "license": "MIT",
+      "name": "subagent-driven-development",
+      "pack": "superpowers",
+      "securityReviewed": true,
+      "sha256": "1baf70e307bde682c462513c86116333f1f066168c6710f45145bf5f0b00828d",
+      "sourceRepo": "https://github.com/obra/superpowers",
+      "upstreamCommit": "22f0b463e7a5e579904dd6211a520321035526f7",
+      "upstreamPath": "skills/subagent-driven-development/SKILL.md"
+    },
+    {
+      "allowedAgents": [
+        "web_architect_engineer",
+        "web_project_manager"
+      ],
+      "license": "MIT",
+      "name": "dispatching-parallel-agents",
+      "pack": "superpowers",
+      "securityReviewed": true,
+      "sha256": "1968923066f3b707eb01d1992cdf4c42284c3855f70253b9cd5000ff45fca13c",
+      "sourceRepo": "https://github.com/obra/superpowers",
+      "upstreamCommit": "22f0b463e7a5e579904dd6211a520321035526f7",
+      "upstreamPath": "skills/dispatching-parallel-agents/SKILL.md"
+    },
+    {
+      "allowedAgents": [
+        "web_frontend_developer",
+        "web_backend_developer",
+        "web_qa_engineer"
+      ],
+      "license": "MIT",
+      "name": "test-driven-development",
+      "pack": "superpowers",
+      "securityReviewed": true,
+      "sha256": "64b03fce4aee5a97a93160cea8111f3ba13a17b7c001db4bd5836d67fd10705d",
+      "sourceRepo": "https://github.com/obra/superpowers",
+      "upstreamCommit": "22f0b463e7a5e579904dd6211a520321035526f7",
+      "upstreamPath": "skills/test-driven-development/SKILL.md"
+    },
+    {
+      "allowedAgents": [
+        "web_frontend_developer",
+        "web_backend_developer",
+        "web_qa_engineer",
+        "web_devops_engineer"
+      ],
+      "license": "MIT",
+      "name": "systematic-debugging",
+      "pack": "superpowers",
+      "securityReviewed": true,
+      "sha256": "51c6435d98c83c42c96ba7c35725a0b2c376cd487fb1a4e6bd0ddbe7e33ef202",
+      "sourceRepo": "https://github.com/obra/superpowers",
+      "upstreamCommit": "22f0b463e7a5e579904dd6211a520321035526f7",
+      "upstreamPath": "skills/systematic-debugging/SKILL.md"
+    },
+    {
+      "allowedAgents": [
+        "web_architect_engineer",
+        "web_frontend_developer",
+        "web_backend_developer",
+        "web_qa_engineer",
+        "web_devops_engineer",
+        "web_seo_content_specialist",
+        "web_business_analyst",
+        "web_ui_ux_designer",
+        "web_qa_reviewer"
+      ],
+      "license": "MIT",
+      "name": "verification-before-completion",
+      "pack": "superpowers",
+      "securityReviewed": true,
+      "sha256": "2befe7fc55bcadaa3d97dd9e8efeb633d2561c0ebe74c5a8b17c4d9e7e4520b3",
+      "sourceRepo": "https://github.com/obra/superpowers",
+      "upstreamCommit": "22f0b463e7a5e579904dd6211a520321035526f7",
+      "upstreamPath": "skills/verification-before-completion/SKILL.md"
+    },
+    {
+      "allowedAgents": [
+        "web_architect_engineer",
+        "web_qa_reviewer"
+      ],
+      "license": "MIT",
+      "name": "requesting-code-review",
+      "pack": "superpowers",
+      "securityReviewed": true,
+      "sha256": "2180e14a448e9410bec88e6646a2d1f0ce7fdd58de27388c1e052e929679d2bc",
+      "sourceRepo": "https://github.com/obra/superpowers",
+      "upstreamCommit": "22f0b463e7a5e579904dd6211a520321035526f7",
+      "upstreamPath": "skills/requesting-code-review/SKILL.md"
+    },
+    {
+      "allowedAgents": [
+        "web_frontend_developer",
+        "web_backend_developer"
+      ],
+      "license": "MIT",
+      "name": "receiving-code-review",
+      "pack": "superpowers",
+      "securityReviewed": true,
+      "sha256": "091df1629510af1b92fc4abd6f96732ebedb4cb2c0f3457e8f2740b0504a2438",
+      "sourceRepo": "https://github.com/obra/superpowers",
+      "upstreamCommit": "22f0b463e7a5e579904dd6211a520321035526f7",
+      "upstreamPath": "skills/receiving-code-review/SKILL.md"
+    },
+    {
+      "allowedAgents": [
+        "web_devops_engineer",
+        "web_architect_engineer"
+      ],
+      "license": "MIT",
+      "name": "finishing-a-development-branch",
+      "pack": "superpowers",
+      "securityReviewed": true,
+      "sha256": "8db5a922b242dd4e1bf824cb91c13b3e8d8e8a86d6ceaf7f0774eb9cce909d65",
+      "sourceRepo": "https://github.com/obra/superpowers",
+      "upstreamCommit": "22f0b463e7a5e579904dd6211a520321035526f7",
+      "upstreamPath": "skills/finishing-a-development-branch/SKILL.md"
+    },
+    {
+      "allowedAgents": [
+        "web_ui_ux_designer",
+        "web_frontend_developer"
+      ],
+      "license": "Apache-2.0",
+      "name": "frontend-design",
+      "pack": "anthropic-skills",
+      "securityReviewed": true,
+      "sha256": "d91970639e9f5c37682ac7ab60094d35f1c7c1f38d731bd56396563aee10c1d3",
+      "sourceRepo": "https://github.com/anthropics/skills",
+      "upstreamCommit": "main",
+      "upstreamPath": "skills/frontend-design/SKILL.md"
+    },
+    {
+      "allowedAgents": [
+        "web_qa_engineer"
+      ],
+      "license": "Apache-2.0",
+      "name": "webapp-testing",
+      "pack": "anthropic-skills",
+      "securityReviewed": true,
+      "sha256": "51b7349e77ec63b7744a6f63647e7566a0b4d2e301121cc10e8c2113af6556a2",
+      "sourceRepo": "https://github.com/anthropics/skills",
+      "upstreamCommit": "main",
+      "upstreamPath": "skills/webapp-testing/SKILL.md"
+    },
+    {
+      "allowedAgents": [
+        "web_backend_developer"
+      ],
+      "license": "MIT",
+      "name": "supabase-postgres-best-practices",
+      "pack": "supabase-agent-skills",
+      "securityReviewed": true,
+      "sha256": "ad65e776f45e761bafc609d3f506c77c1032225aa65e0c4c02f241b8071e5855",
+      "sourceRepo": "https://github.com/supabase/agent-skills",
+      "upstreamCommit": "main",
+      "upstreamPath": "skills/supabase-postgres-best-practices/SKILL.md"
+    },
+    {
+      "allowedAgents": [
+        "web_seo_content_specialist"
+      ],
+      "license": "MIT",
+      "name": "seo-title-optimization",
+      "pack": "seo-skills",
+      "securityReviewed": true,
+      "sha256": "6344e31d52ed684a410f9af175914d941f2b530adda8db5a6bdb9fc99792fafb",
+      "sourceRepo": "https://github.com/Illyism/seo-skills",
+      "upstreamCommit": "main",
+      "upstreamPath": "seo/seo-title-optimization/SKILL.md"
+    },
+    {
+      "allowedAgents": [
+        "web_seo_content_specialist"
+      ],
+      "license": "MIT",
+      "name": "on-page",
+      "pack": "seo-skills",
+      "securityReviewed": true,
+      "sha256": "7d18c9deed0b08914c02fb39ef010a2c955b2faf5bed3bdc642f1cdcee15d393",
+      "sourceRepo": "https://github.com/Illyism/seo-skills",
+      "upstreamCommit": "main",
+      "upstreamPath": "seo/on-page/SKILL.md"
+    },
+    {
+      "allowedAgents": [
+        "web_seo_content_specialist"
+      ],
+      "license": "MIT",
+      "name": "internal-linking",
+      "pack": "seo-skills",
+      "securityReviewed": true,
+      "sha256": "e1ca8bcb74af458e87e904732746180c0e8ecadd0bf74f658168ff76de803099",
+      "sourceRepo": "https://github.com/Illyism/seo-skills",
+      "upstreamCommit": "main",
+      "upstreamPath": "seo/internal-linking/SKILL.md"
+    },
+    {
+      "allowedAgents": [
+        "web_seo_content_specialist"
+      ],
+      "license": "MIT",
+      "name": "blog-refresher",
+      "pack": "seo-skills",
+      "securityReviewed": true,
+      "sha256": "0de97d4383853339a6451f09777d7fec98665d1d29c3dc98040e726dc77b45f9",
+      "sourceRepo": "https://github.com/Illyism/seo-skills",
+      "upstreamCommit": "main",
+      "upstreamPath": "seo/blog-refresher/SKILL.md"
+    },
+    {
+      "allowedAgents": [
+        "web_product_manager",
+        "web_seo_content_specialist"
+      ],
+      "license": "MIT",
+      "name": "customer-journey",
+      "pack": "seo-skills",
+      "securityReviewed": true,
+      "sha256": "8773ef59598a698f82dd9e9d044da52e1d090a108acd2c505a123cc96695f683",
+      "sourceRepo": "https://github.com/Illyism/seo-skills",
+      "upstreamCommit": "main",
+      "upstreamPath": "marketing/customer-journey/SKILL.md"
+    },
+    {
+      "allowedAgents": [
+        "web_seo_content_specialist"
+      ],
+      "license": "MIT",
+      "name": "unslop-seo",
+      "pack": "seo-skills",
+      "securityReviewed": true,
+      "sha256": "a27b40e3157bd6430cdf102562adc6d57e70f8a9142b65a0e707431c076acf7b",
+      "sourceRepo": "https://github.com/Illyism/seo-skills",
+      "upstreamCommit": "main",
+      "upstreamPath": "content/unslop-seo/SKILL.md"
+    },
+    {
+      "allowedAgents": [
+        "web_qa_engineer"
+      ],
+      "license": "Apache-2.0",
+      "name": "playwright-cli",
+      "pack": "playwright-cli",
+      "securityReviewed": true,
+      "sha256": "1c4c34000f6102ee71fe91bf25351a221f7da37f48f2d556e1756f66e17d356f",
+      "sourceRepo": "https://github.com/microsoft/playwright-cli",
+      "upstreamCommit": "main",
+      "upstreamPath": "skills/playwright-cli/SKILL.md"
+    }
+  ]
+}
