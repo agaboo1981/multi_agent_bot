@@ -23,7 +23,7 @@ flowchart TB
 
     Orch --> Experts["Teams of Experts Engine\n(Hub-and-Spoke SOPs + Fast-Path)"]
     Orch --> Factory["Dynamic Agent Factory & Collaboration"]
-    Orch --> Gateway["Unified ModelGateway\n(OpenRouter · Gemini · Caffeine)"]
+    Orch --> Gateway["Unified ModelGateway\n(OpenRouter · Gemini · Caffeine · xAI)"]
     Orch --> Memory["SQLite WAL + Cortex FTS5 Memory"]
     Orch --> Tools["Universal MCP Hub · Box · Connectors · ContentStudio"]
     Orch --> Polyglot["Polyglot Bridge"]
@@ -46,6 +46,7 @@ flowchart TB
   - Supports inline action buttons, file uploads/downloads, and interactive `/approve` gates.
 - **Unified `ModelGateway` & Smart Router**:
   - Integrates **OpenRouter**, **Google Gemini**, and **Caffeine** (`https://inference.caffeine.ai`) with per-agent model persistence, token budgets, and explicit fallback notices.
+  - Optional **xAI (Grok)** support is enabled only when `XAI_API_KEY` is set; default models and fallback order are unchanged.
 - **Persistent Cortex & SQLite WAL Memory**:
   - Crash-safe SQLite WAL persistence across memory domains, `task_history`, `expert_teams`, `expert_team_runs`, `agent_messages`, `pending_approvals`, and FTS5-indexed Cortex Markdown knowledge, plus optional encrypted GitHub Gist cloud sync.
 - **Polyglot Native Acceleration**:
@@ -53,6 +54,25 @@ flowchart TB
   - `node_worker` (`probe_worker.mjs`) for SSRF-protected async HTTP and MCP endpoint probing.
 - **Security & Self-Improvement**:
   - `TELEGRAM_OWNER_ID` strict access lock, SHA-256 hash-chained `security_audit_log`, AST-checked & sandboxed custom Python tool proposals gated by owner `/approve`.
+
+---
+
+## Model Providers
+
+| Provider | Env var | Notes |
+| --- | --- | --- |
+| Caffeine | `ANTHROPIC_AUTH_TOKEN` | Default routed provider (`router`) |
+| OpenRouter | `OPENROUTER_API_KEY` | Multi-model OpenAI-compatible API |
+| Google Gemini | `GEMINI_API_KEY` | Google AI Studio |
+| xAI (Grok) | `XAI_API_KEY` | Optional and paid (per-token pricing); not in the default fallback order |
+
+The xAI provider is disabled until `XAI_API_KEY` is set, and nothing changes for existing setups while the key is absent. Once the key is set and the bot restarted:
+
+- With auto-routing on (the default), the router ranks configured providers by cost and capability. xAI is paid (cost tier 2), so it ranks behind the cheaper default providers even when preferred and mostly acts as a fallback. `/models <agent> xai grok-4.7` records a preference that adds a scoring bonus but does not force xAI.
+- To force an agent onto xAI, set `auto_routing_enabled: false` in `runtime_config.yaml` and then run `/models <agent> xai grok-4.7`. Note that `/models` rewrites `runtime_config.yaml` without the `auto_routing_enabled` key, so set it again after running `/models` if you need it to survive a restart.
+- You can also append `xai` to `provider_fallback_order` in `runtime_config.yaml` to make it an explicit fallback.
+
+`grok-4.7` is the only xAI model id registered by default, as listed in the [xAI models docs](https://docs.x.ai/docs/models). The provider talks to `https://api.x.ai/v1` through the OpenAI-compatible Chat Completions endpoint, which xAI documents as a legacy endpoint; the newer Responses API is not used yet. `grok-4.7` reasons by default, so long requests can exceed the default `request_timeout_seconds` (60); raise it in `runtime_config.yaml` if you see timeouts.
 
 ---
 
@@ -131,7 +151,7 @@ docker run -d \
 │   ├── files/                # Drive/workspace file manager
 │   ├── integrations/         # TelegramControlCentre, clean renderer, MCP, Box, Connectors
 │   ├── memory/               # SQLite WAL DatabaseManager, CortexMemoryEngine, CloudStateSync
-│   ├── providers/            # OpenRouter, Gemini, Caffeine, CLI OAuth adapters
+│   ├── providers/            # OpenRouter, Gemini, Caffeine, xAI, CLI OAuth adapters
 │   ├── skills/               # SkillManager & built-in SKILL.md domain skills
 │   └── tests/                # Offline & live verification test suites
 ├── node_worker/              # SSRF-guarded Node.js HTTP/MCP probe worker

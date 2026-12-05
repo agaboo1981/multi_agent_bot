@@ -101,7 +101,7 @@ _BOUNDED_SHORT_ARG_KEYS: frozenset[str] = frozenset(
 _EXFIL_PATTERN_COMMON = re.compile(
     r"(?i)(/proc/(?:self|\d+)/environ"
     r"|\b(?:CLERK_SECRET_KEY|INTERNAL_SERVICE_SECRET|DATABASE_URL|DIRECT_URL"
-    r"|TELEGRAM_BOT_TOKEN|OPENROUTER_API_KEY|GEMINI_API_KEY|ANTHROPIC_AUTH_TOKEN"
+    r"|TELEGRAM_BOT_TOKEN|OPENROUTER_API_KEY|GEMINI_API_KEY|XAI_API_KEY|ANTHROPIC_AUTH_TOKEN"
     r"|AWS_SECRET_ACCESS_KEY|OPENAI_API_KEY|BOX_TOKEN|EXA_API_KEY|SEARCH_API_KEY"
     r"|GITHUB_TOKEN|GITHUB_BACKUP_TOKEN|STRIPE_SECRET_KEY|JWT_SECRET)\b"
     r"|userdata\.get)"
@@ -141,6 +141,7 @@ _REDACTION_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\bcb_[A-Za-z0-9_-]{12,}\b"), "[REDACTED_SECRET]"),
     (re.compile(r"\bsk-[A-Za-z0-9_.-]{10,}\b"), "[REDACTED_SECRET]"),
     (re.compile(r"\bAIza[0-9A-Za-z\-_]{8,}\b"), "[REDACTED_SECRET]"),
+    (re.compile(r"\bxai-[A-Za-z0-9_.-]{8,}\b"), "[REDACTED_SECRET]"),
     (re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b"), "[REDACTED_SECRET]"),
     (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "[REDACTED_SECRET]"),
     (re.compile(r"\b\d{7,12}:[A-Za-z0-9_-]{25,}\b"), "[REDACTED_SECRET]"),
@@ -148,7 +149,7 @@ _REDACTION_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (
         re.compile(
             r"(?i)\b(CLERK_SECRET_KEY|INTERNAL_SERVICE_SECRET|DATABASE_URL|DIRECT_URL|"
-            r"TELEGRAM_BOT_TOKEN|OPENROUTER_API_KEY|GEMINI_API_KEY|ANTHROPIC_AUTH_TOKEN|"
+            r"TELEGRAM_BOT_TOKEN|OPENROUTER_API_KEY|GEMINI_API_KEY|XAI_API_KEY|ANTHROPIC_AUTH_TOKEN|"
             r"OPENAI_API_KEY|EXA_API_KEY|SEARCH_API_KEY|BOX_TOKEN|AWS_SECRET_ACCESS_KEY|"
             r"JWT_SECRET|SESSION_SECRET|ENCRYPTION_KEY|PRIVATE_KEY|SECRET_KEY|API_KEY|"
             r"AUTH_TOKEN|password|secret|api_key|token)\s*([:=])\s*(\\*[\"'])([^\n\r\"'\\]+)\3"
@@ -158,7 +159,7 @@ _REDACTION_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (
         re.compile(
             r"(?i)\b(CLERK_SECRET_KEY|INTERNAL_SERVICE_SECRET|DATABASE_URL|DIRECT_URL|"
-            r"TELEGRAM_BOT_TOKEN|OPENROUTER_API_KEY|GEMINI_API_KEY|ANTHROPIC_AUTH_TOKEN|"
+            r"TELEGRAM_BOT_TOKEN|OPENROUTER_API_KEY|GEMINI_API_KEY|XAI_API_KEY|ANTHROPIC_AUTH_TOKEN|"
             r"OPENAI_API_KEY|EXA_API_KEY|SEARCH_API_KEY|BOX_TOKEN|AWS_SECRET_ACCESS_KEY|"
             r"JWT_SECRET|SESSION_SECRET|ENCRYPTION_KEY|PRIVATE_KEY|SECRET_KEY|API_KEY|"
             r"AUTH_TOKEN|password|secret|api_key|token)\s*([:=])\s*(?![\"'\\])([^\s\"',;\n\r}]+)"

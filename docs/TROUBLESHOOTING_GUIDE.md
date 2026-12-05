@@ -28,3 +28,8 @@
 ## 6. SQLite Locked Errors on Google Drive
 - **Symptom:** Occasional `database is locked` on Drive FUSE mount.
 - **Fix:** `DatabaseManager` sets `busy_timeout=10000` and falls back from WAL to `DELETE` journal mode automatically if Google Drive FUSE rejects WAL. If a stale lock persists after a hard crash, restart the Colab runtime and re-run startup.
+
+## 7. xAI (Grok) Provider
+- **Symptom:** `401`, `404`, or `429` when an agent is pointed at provider `xai`, or request timeouts.
+- **Fix:** Confirm `XAI_API_KEY` is set (keys start with `xai-`), use model id `grok-4.7`, and run `/models` to inspect discovered models. The xAI provider is optional and inactive until the key is configured; a `429` means rate limiting or quota, so retry later or switch the agent to another provider. `grok-4.7` reasons by default, so if requests time out, raise `request_timeout_seconds` in `runtime_config.yaml`.
+- **Pinning an agent to xAI:** with auto-routing on (the default) `/models <agent> xai grok-4.7` is only a preference. Set `auto_routing_enabled: false` in `runtime_config.yaml` after running it to force xAI; `/models` rewrites that file without the key, so re-check it after a restart.

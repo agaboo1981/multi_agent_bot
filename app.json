@@ -31,6 +31,10 @@
       "description": "OpenRouter API key",
       "required": false
     },
+    "XAI_API_KEY": {
+      "description": "xAI (Grok) API key (optional, paid per-token)",
+      "required": false
+    },
     "GEMINI_API_KEY": {
       "description": "Google Gemini API key",
       "required": false
