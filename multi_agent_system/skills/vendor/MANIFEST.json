@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-04T18:05:01.464553+00:00",
+  "generatedAt": "2026-12-05T09:31:24.850241+00:00",
   "skills": [
     {
       "allowedAgents": [
@@ -19,7 +19,11 @@
         "web_architect_engineer",
         "web_product_manager",
         "web_business_analyst",
-        "web_ui_ux_designer"
+        "web_ui_ux_designer",
+        "app_development_lead",
+        "app_product_manager",
+        "app_ui_ux_designer",
+        "app_architect"
       ],
       "license": "MIT",
       "name": "brainstorming",
@@ -35,7 +39,11 @@
         "web_architect_engineer",
         "web_product_manager",
         "web_project_manager",
-        "web_business_analyst"
+        "web_business_analyst",
+        "app_development_lead",
+        "app_product_manager",
+        "app_project_manager",
+        "app_architect"
       ],
       "license": "MIT",
       "name": "writing-plans",
@@ -48,7 +56,8 @@
     },
     {
       "allowedAgents": [
-        "web_project_manager"
+        "web_project_manager",
+        "app_project_manager"
       ],
       "license": "MIT",
       "name": "executing-plans",
@@ -62,7 +71,9 @@
     {
       "allowedAgents": [
         "web_architect_engineer",
-        "web_project_manager"
+        "web_project_manager",
+        "app_development_lead",
+        "app_project_manager"
       ],
       "license": "MIT",
       "name": "subagent-driven-development",
@@ -76,7 +87,9 @@
     {
       "allowedAgents": [
         "web_architect_engineer",
-        "web_project_manager"
+        "web_project_manager",
+        "app_development_lead",
+        "app_project_manager"
       ],
       "license": "MIT",
       "name": "dispatching-parallel-agents",
@@ -91,7 +104,12 @@
       "allowedAgents": [
         "web_frontend_developer",
         "web_backend_developer",
-        "web_qa_engineer"
+        "web_qa_engineer",
+        "app_android_developer",
+        "app_ios_developer",
+        "app_cross_platform_developer",
+        "app_backend_developer",
+        "app_qa_engineer"
       ],
       "license": "MIT",
       "name": "test-driven-development",
@@ -107,7 +125,15 @@
         "web_frontend_developer",
         "web_backend_developer",
         "web_qa_engineer",
-        "web_devops_engineer"
+        "web_devops_engineer",
+        "app_android_developer",
+        "app_ios_developer",
+        "app_cross_platform_developer",
+        "app_backend_developer",
+        "app_qa_engineer",
+        "app_security_engineer",
+        "app_performance_engineer",
+        "app_release_devops_engineer"
       ],
       "license": "MIT",
       "name": "systematic-debugging",
@@ -128,7 +154,21 @@
         "web_seo_content_specialist",
         "web_business_analyst",
         "web_ui_ux_designer",
-        "web_qa_reviewer"
+        "web_qa_reviewer",
+        "app_development_lead",
+        "app_product_manager",
+        "app_project_manager",
+        "app_ui_ux_designer",
+        "app_architect",
+        "app_backend_developer",
+        "app_android_developer",
+        "app_ios_developer",
+        "app_cross_platform_developer",
+        "app_security_engineer",
+        "app_performance_engineer",
+        "app_qa_engineer",
+        "app_release_devops_engineer",
+        "app_qa_specialist"
       ],
       "license": "MIT",
       "name": "verification-before-completion",
@@ -142,7 +182,9 @@
     {
       "allowedAgents": [
         "web_architect_engineer",
-        "web_qa_reviewer"
+        "web_qa_reviewer",
+        "app_development_lead",
+        "app_qa_specialist"
       ],
       "license": "MIT",
       "name": "requesting-code-review",
@@ -156,7 +198,11 @@
     {
       "allowedAgents": [
         "web_frontend_developer",
-        "web_backend_developer"
+        "web_backend_developer",
+        "app_android_developer",
+        "app_ios_developer",
+        "app_cross_platform_developer",
+        "app_backend_developer"
       ],
       "license": "MIT",
       "name": "receiving-code-review",
@@ -170,7 +216,9 @@
     {
       "allowedAgents": [
         "web_devops_engineer",
-        "web_architect_engineer"
+        "web_architect_engineer",
+        "app_release_devops_engineer",
+        "app_development_lead"
       ],
       "license": "MIT",
       "name": "finishing-a-development-branch",
@@ -312,6 +360,291 @@
       "sourceRepo": "https://github.com/microsoft/playwright-cli",
       "upstreamCommit": "main",
       "upstreamPath": "skills/playwright-cli/SKILL.md"
+    },
+    {
+      "allowedAgents": [
+        "app_android_developer"
+      ],
+      "license": "Apache-2.0",
+      "name": "navigation-3",
+      "pack": "android-skills",
+      "securityReviewed": true,
+      "sha256": "16393bb4c982c55c9c869bf0c8e85edaa98fe4c458cab000546ee24ea2f50e01",
+      "sourceRepo": "https://github.com/android/skills",
+      "upstreamCommit": "34c494c3338b336e14c8b7af7f64da7c119a7884",
+      "upstreamPath": "navigation/navigation-3/SKILL.md"
+    },
+    {
+      "allowedAgents": [
+        "app_android_developer",
+        "app_performance_engineer"
+      ],
+      "license": "Apache-2.0",
+      "name": "jetpack-compose-performance",
+      "pack": "android-skills",
+      "securityReviewed": true,
+      "sha256": "ee512f95f861c9c9672b06fcc8231486cef77f020738177c7368ad86e1fed78c",
+      "sourceRepo": "https://github.com/android/skills",
+      "upstreamCommit": "34c494c3338b336e14c8b7af7f64da7c119a7884",
+      "upstreamPath": "jetpack-compose/jetpack-compose-performance/SKILL.md"
+    },
+    {
+      "allowedAgents": [
+        "app_android_developer",
+        "app_security_engineer"
+      ],
+      "license": "Apache-2.0",
+      "name": "android-permissions-security",
+      "pack": "android-skills",
+      "securityReviewed": true,
+      "sha256": "1b7003bb24c9d0caaceb5ed8dd7e283e32bd004aed77bff52043983da6305ebd",
+      "sourceRepo": "https://github.com/android/skills",
+      "upstreamCommit": "34c494c3338b336e14c8b7af7f64da7c119a7884",
+      "upstreamPath": "security/android-permissions-security/SKILL.md"
+    },
+    {
+      "allowedAgents": [
+        "app_android_developer",
+        "app_qa_engineer"
+      ],
+      "license": "Apache-2.0",
+      "name": "testing-setup",
+      "pack": "android-skills",
+      "securityReviewed": true,
+      "sha256": "c7ffbc1ed901d1c91e1414743d6db81a92dbbbde4b6a193c4246711d5a393021",
+      "sourceRepo": "https://github.com/android/skills",
+      "upstreamCommit": "34c494c3338b336e14c8b7af7f64da7c119a7884",
+      "upstreamPath": "testing/testing-setup/SKILL.md"
+    },
+    {
+      "allowedAgents": [
+        "app_release_devops_engineer"
+      ],
+      "license": "Apache-2.0",
+      "name": "play-policy-insights",
+      "pack": "android-skills",
+      "securityReviewed": true,
+      "sha256": "c309ffdc3b44c6b513b15c812d7d29557b7f8f4ea4d9bd8c27be671ba948c8a9",
+      "sourceRepo": "https://github.com/android/skills",
+      "upstreamCommit": "34c494c3338b336e14c8b7af7f64da7c119a7884",
+      "upstreamPath": "play/play-policy-insights/SKILL.md"
+    },
+    {
+      "allowedAgents": [
+        "app_cross_platform_developer",
+        "app_architect"
+      ],
+      "license": "MIT",
+      "name": "expo-project-structure",
+      "pack": "expo-skills",
+      "securityReviewed": true,
+      "sha256": "f94db4be6c28381e36156e60d4a30d6d729f77de9cf786365d79c3b8cfaec023",
+      "sourceRepo": "https://github.com/expo/skills",
+      "upstreamCommit": "1223b9b2e3e2081f6728369472601990515d9c58",
+      "upstreamPath": "plugins/expo/skills/expo-project-structure/SKILL.md"
+    },
+    {
+      "allowedAgents": [
+        "app_cross_platform_developer"
+      ],
+      "license": "MIT",
+      "name": "expo-router",
+      "pack": "expo-skills",
+      "securityReviewed": true,
+      "sha256": "876ce36e44c6d8d63faf8ffe20eca460339f0157a78479afdcf8fae1b24dd678",
+      "sourceRepo": "https://github.com/expo/skills",
+      "upstreamCommit": "1223b9b2e3e2081f6728369472601990515d9c58",
+      "upstreamPath": "plugins/expo/skills/expo-router/SKILL.md"
+    },
+    {
+      "allowedAgents": [
+        "app_cross_platform_developer",
+        "app_ui_ux_designer"
+      ],
+      "license": "MIT",
+      "name": "expo-native-ui",
+      "pack": "expo-skills",
+      "securityReviewed": true,
+      "sha256": "7250962e166a8f4f7e36a359ff020bc852aeda5dd46679d5e261c6edc5fbb97e",
+      "sourceRepo": "https://github.com/expo/skills",
+      "upstreamCommit": "1223b9b2e3e2081f6728369472601990515d9c58",
+      "upstreamPath": "plugins/expo/skills/expo-native-ui/SKILL.md"
+    },
+    {
+      "allowedAgents": [
+        "app_cross_platform_developer"
+      ],
+      "license": "MIT",
+      "name": "expo-data-fetching",
+      "pack": "expo-skills",
+      "securityReviewed": true,
+      "sha256": "868f06c0254081ceb3bd74e42a4dd7ab8d75cb49e2f708ef31d5b14acce2c624",
+      "sourceRepo": "https://github.com/expo/skills",
+      "upstreamCommit": "1223b9b2e3e2081f6728369472601990515d9c58",
+      "upstreamPath": "plugins/expo/skills/expo-data-fetching/SKILL.md"
+    },
+    {
+      "allowedAgents": [
+        "app_release_devops_engineer"
+      ],
+      "license": "MIT",
+      "name": "eas-workflows",
+      "pack": "expo-skills",
+      "securityReviewed": true,
+      "sha256": "9b4242b651e19808512bf2f14643233e298e3b1656cc1d7f0805ae3435197e6a",
+      "sourceRepo": "https://github.com/expo/skills",
+      "upstreamCommit": "1223b9b2e3e2081f6728369472601990515d9c58",
+      "upstreamPath": "plugins/expo/skills/eas-workflows/SKILL.md"
+    },
+    {
+      "allowedAgents": [
+        "app_release_devops_engineer"
+      ],
+      "license": "MIT",
+      "name": "eas-app-stores",
+      "pack": "expo-skills",
+      "securityReviewed": true,
+      "sha256": "d313c7799b893378f490e5e0092baa98851772f723c5136d11c5e1e76ce213ea",
+      "sourceRepo": "https://github.com/expo/skills",
+      "upstreamCommit": "1223b9b2e3e2081f6728369472601990515d9c58",
+      "upstreamPath": "plugins/expo/skills/eas-app-stores/SKILL.md"
+    },
+    {
+      "allowedAgents": [
+        "app_release_devops_engineer"
+      ],
+      "license": "MIT",
+      "name": "eas-update",
+      "pack": "expo-skills",
+      "securityReviewed": true,
+      "sha256": "297471543f5c68c0dd22f6f70d457e12c9fb4c46ebe6575399d0d36c4f24cfab",
+      "sourceRepo": "https://github.com/expo/skills",
+      "upstreamCommit": "1223b9b2e3e2081f6728369472601990515d9c58",
+      "upstreamPath": "plugins/expo/skills/eas-update/SKILL.md"
+    },
+    {
+      "allowedAgents": [
+        "app_ios_developer",
+        "app_ui_ux_designer",
+        "app_performance_engineer"
+      ],
+      "license": "MIT",
+      "name": "swiftui-expert-skill",
+      "pack": "swiftui-skills",
+      "securityReviewed": true,
+      "sha256": "6fa1d5188176628a00e7f032298e640f5191185904e305983cc8a2fa6e2c31d5",
+      "sourceRepo": "https://github.com/AvdLee/SwiftUI-Agent-Skill",
+      "upstreamCommit": "62bd760f005093d1e2e4de5db156e456a5f96400",
+      "upstreamPath": "skills/swiftui-expert-skill/SKILL.md"
+    },
+    {
+      "allowedAgents": [
+        "app_cross_platform_developer",
+        "app_architect",
+        "app_performance_engineer"
+      ],
+      "license": "MIT",
+      "name": "react-native-best-practices",
+      "pack": "react-native-skills",
+      "securityReviewed": true,
+      "sha256": "abdbb7fc34ad739420fe43632e0baa1d646a01d097c6905211aa8b5b41957bf1",
+      "sourceRepo": "https://github.com/callstackincubator/agent-skills",
+      "upstreamCommit": "59e9d17446a248b21d86f078fcd0bd2d36db1ca4",
+      "upstreamPath": "skills/react-native-best-practices/SKILL.md"
+    },
+    {
+      "allowedAgents": [
+        "app_cross_platform_developer"
+      ],
+      "license": "MIT",
+      "name": "react-navigation",
+      "pack": "react-native-skills",
+      "securityReviewed": true,
+      "sha256": "f127331ac68f2966168c5c12bb65217eac310804b91d2210f447672d1cbd0f1c",
+      "sourceRepo": "https://github.com/callstackincubator/agent-skills",
+      "upstreamCommit": "59e9d17446a248b21d86f078fcd0bd2d36db1ca4",
+      "upstreamPath": "skills/react-navigation/SKILL.md"
+    },
+    {
+      "allowedAgents": [
+        "app_release_devops_engineer"
+      ],
+      "license": "MIT",
+      "name": "github-actions",
+      "pack": "react-native-skills",
+      "securityReviewed": true,
+      "sha256": "0d656b3361161b11a04ee741b06bf2e44c2b4dd96ea2d038aa7df0a048fc8850",
+      "sourceRepo": "https://github.com/callstackincubator/agent-skills",
+      "upstreamCommit": "59e9d17446a248b21d86f078fcd0bd2d36db1ca4",
+      "upstreamPath": "skills/github-actions/SKILL.md"
+    },
+    {
+      "allowedAgents": [
+        "app_cross_platform_developer",
+        "app_architect"
+      ],
+      "license": "BSD-3-Clause",
+      "name": "flutter-architecture",
+      "pack": "flutter-skills",
+      "securityReviewed": true,
+      "sha256": "f895079de06ca6c4a799145757aff8696ea1bd918b81991f1175755971efe02f",
+      "sourceRepo": "https://github.com/thienqo/flutter-skills",
+      "upstreamCommit": "af9552b4f24d52c171eac6287b31500965a5b008",
+      "upstreamPath": "skills/flutter-architecture/SKILL.md"
+    },
+    {
+      "allowedAgents": [
+        "app_cross_platform_developer"
+      ],
+      "license": "BSD-3-Clause",
+      "name": "flutter-state-management",
+      "pack": "flutter-skills",
+      "securityReviewed": true,
+      "sha256": "b7dd4ee0dd6718d57c5a51df781ae8728ddf93a2f6d4cf951d95e33fcac7074b",
+      "sourceRepo": "https://github.com/thienqo/flutter-skills",
+      "upstreamCommit": "af9552b4f24d52c171eac6287b31500965a5b008",
+      "upstreamPath": "skills/flutter-state-management/SKILL.md"
+    },
+    {
+      "allowedAgents": [
+        "app_cross_platform_developer",
+        "app_qa_engineer"
+      ],
+      "license": "BSD-3-Clause",
+      "name": "flutter-testing",
+      "pack": "flutter-skills",
+      "securityReviewed": true,
+      "sha256": "96ea3822a66fc498d9892eca3fbb428979823e4d324624680b81049d396993b5",
+      "sourceRepo": "https://github.com/thienqo/flutter-skills",
+      "upstreamCommit": "af9552b4f24d52c171eac6287b31500965a5b008",
+      "upstreamPath": "skills/flutter-testing/SKILL.md"
+    },
+    {
+      "allowedAgents": [
+        "app_performance_engineer",
+        "app_cross_platform_developer"
+      ],
+      "license": "BSD-3-Clause",
+      "name": "flutter-performance",
+      "pack": "flutter-skills",
+      "securityReviewed": true,
+      "sha256": "12b5a4750f1bc9ac834fe144d7103bcf64e0332cb3499acbbb49b00bc7dcd489",
+      "sourceRepo": "https://github.com/thienqo/flutter-skills",
+      "upstreamCommit": "af9552b4f24d52c171eac6287b31500965a5b008",
+      "upstreamPath": "skills/flutter-performance/SKILL.md"
+    },
+    {
+      "allowedAgents": [
+        "app_release_devops_engineer"
+      ],
+      "license": "BSD-3-Clause",
+      "name": "flutter-build-release",
+      "pack": "flutter-skills",
+      "securityReviewed": true,
+      "sha256": "13c627113b558a164bee6c750545279c7a1ffbf78debcecb03136e245ba39545",
+      "sourceRepo": "https://github.com/thienqo/flutter-skills",
+      "upstreamCommit": "af9552b4f24d52c171eac6287b31500965a5b008",
+      "upstreamPath": "skills/flutter-build-release/SKILL.md"
     }
   ]
 }

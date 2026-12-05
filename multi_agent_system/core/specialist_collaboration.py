@@ -118,8 +118,13 @@ class SpecialistCollaborationEngine:
         context_block: str,
         call_role: _ROLE_CALL,
         resolve_role: _ROLE_CALL | None = None,
+        resolver_role_key: str = "web_architect_engineer",
     ) -> MeetingOutcome:
-        """Run independent positions, structured critique, then lead resolution."""
+        """Run independent positions, structured critique, then lead resolution.
+
+        ``resolver_role_key`` names the department coordinator that arbitrates round three,
+        so the same engine serves every department without hardcoding one team's lead.
+        """
         bounded = participants[: self.max_participants]
         outcome = MeetingOutcome(topic=topic, participants=bounded)
         if len(bounded) < 2:
@@ -213,7 +218,7 @@ class SpecialistCollaborationEngine:
                 "(array of objects with claim and rationale), actionItems (array of objects with "
                 "ownerRole, deliverable, acceptanceCheck), escalate (boolean), escalationReason (string)."
             )
-            raw = await resolve_role("web_architect_engineer", resolution_prompt)
+            raw = await resolve_role(resolver_role_key, resolution_prompt)
             parsed = _parse_json_object(raw) or {}
             outcome.decisions = _str_list(parsed.get("decisions"), 8)
             for item in parsed.get("actionItems") or []:

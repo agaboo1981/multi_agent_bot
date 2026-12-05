@@ -86,6 +86,7 @@ class SystemSettings(BaseModel):
     max_meeting_rounds: int = 3
     max_meeting_participants: int = 5
     web_dev_team_v2_enabled: bool = False
+    app_dev_team_v2_enabled: bool = False
     default_task_token_budget: int = 250000
     daily_background_token_budget: int = 15000
     auto_routing_enabled: bool = True

@@ -473,6 +473,236 @@ export const SPECIALIST_TEAMS: Readonly<Record<SpecialistTeamKey, SpecialistTeam
     }),
   });
 
+/**
+ * App Development Department v2: thirteen specialists plus the existing independent QA gate.
+ * Kept separate from `SPECIALIST_TEAMS.app_development` so the legacy two-role topology and its
+ * cost bounds remain the default until `APP_DEV_TEAM_V2_ENABLED` is explicitly enabled.
+ */
+export const APP_DEVELOPMENT_V2_SPEC: SpecialistTeamSpec = Object.freeze({
+  key: "app_development",
+  name: "App Development",
+  description:
+    "Designs, builds, secures, tests and releases native iOS, native Android and cross-platform mobile applications, with an independent final quality gate.",
+  capabilities: Object.freeze([
+    "Technology-aware triage across native Android, native iOS, React Native/Expo and Flutter",
+    "Mobile product, delivery, design system, and architecture planning",
+    "Implementation, mobile backend, security, performance, QA and release engineering",
+  ]),
+  agents: Object.freeze([
+    Object.freeze({
+      roleKey: "app_development_lead",
+      title: "App Development Lead",
+      description:
+        "Department coordinator: detects the project's technology, activates only the specialists it needs, arbitrates technical decisions with evidence, tracks blockers and consolidates verified deliverables.",
+      isLead: true,
+      canDelegateTo: Object.freeze([
+        "app_product_manager",
+        "app_project_manager",
+        "app_ui_ux_designer",
+        "app_architect",
+        "app_backend_developer",
+        "app_android_developer",
+        "app_ios_developer",
+        "app_cross_platform_developer",
+        "app_security_engineer",
+        "app_performance_engineer",
+        "app_qa_engineer",
+        "app_release_devops_engineer",
+        "app_qa_specialist",
+      ]),
+    }),
+    Object.freeze({
+      roleKey: "app_product_manager",
+      title: "Product Manager",
+      description:
+        "Owns product vision, user stories, platform scope trade-offs, prioritisation and measurable acceptance criteria.",
+      isLead: false,
+      canDelegateTo: Object.freeze([
+        "app_project_manager",
+        "app_ui_ux_designer",
+        "app_architect",
+      ]),
+    }),
+    Object.freeze({
+      roleKey: "app_project_manager",
+      title: "Project Manager",
+      description:
+        "Owns work breakdown, dependency sequencing, milestone planning and delivery tracking.",
+      isLead: false,
+      canDelegateTo: Object.freeze([
+        "app_architect",
+        "app_backend_developer",
+        "app_android_developer",
+        "app_ios_developer",
+        "app_cross_platform_developer",
+        "app_qa_engineer",
+        "app_release_devops_engineer",
+      ]),
+    }),
+    Object.freeze({
+      roleKey: "app_ui_ux_designer",
+      title: "Mobile UI/UX Designer",
+      description:
+        "Owns mobile user flows, design systems, Apple HIG and Material 3 platform guidance, responsive phone/tablet layouts and accessibility.",
+      isLead: false,
+      canDelegateTo: Object.freeze([
+        "app_architect",
+        "app_android_developer",
+        "app_ios_developer",
+        "app_cross_platform_developer",
+      ]),
+    }),
+    Object.freeze({
+      roleKey: "app_architect",
+      title: "Mobile App Architect",
+      description:
+        "Owns technology selection, application architecture, state management, offline/sync strategy and integration contracts.",
+      isLead: false,
+      canDelegateTo: Object.freeze([
+        "app_backend_developer",
+        "app_android_developer",
+        "app_ios_developer",
+        "app_cross_platform_developer",
+        "app_security_engineer",
+        "app_performance_engineer",
+      ]),
+    }),
+    Object.freeze({
+      roleKey: "app_backend_developer",
+      title: "Mobile Backend/API Developer",
+      description:
+        "Owns mobile APIs, authentication and token refresh, database schemas, push notifications and offline synchronisation.",
+      isLead: false,
+      canDelegateTo: Object.freeze([
+        "app_android_developer",
+        "app_ios_developer",
+        "app_cross_platform_developer",
+        "app_security_engineer",
+        "app_qa_engineer",
+      ]),
+    }),
+    Object.freeze({
+      roleKey: "app_android_developer",
+      title: "Android Developer",
+      description:
+        "Implements native Android features with Kotlin, Jetpack Compose, platform APIs and Android testing.",
+      isLead: false,
+      canDelegateTo: Object.freeze([
+        "app_security_engineer",
+        "app_performance_engineer",
+        "app_qa_engineer",
+        "app_release_devops_engineer",
+      ]),
+    }),
+    Object.freeze({
+      roleKey: "app_ios_developer",
+      title: "iOS Developer",
+      description:
+        "Implements native iOS features with Swift, SwiftUI, structured concurrency and Apple platform APIs.",
+      isLead: false,
+      canDelegateTo: Object.freeze([
+        "app_security_engineer",
+        "app_performance_engineer",
+        "app_qa_engineer",
+        "app_release_devops_engineer",
+      ]),
+    }),
+    Object.freeze({
+      roleKey: "app_cross_platform_developer",
+      title: "Cross-Platform Developer",
+      description:
+        "Implements React Native/Expo and Flutter applications with shared business logic and controlled native bridging.",
+      isLead: false,
+      canDelegateTo: Object.freeze([
+        "app_security_engineer",
+        "app_performance_engineer",
+        "app_qa_engineer",
+        "app_release_devops_engineer",
+      ]),
+    }),
+    Object.freeze({
+      roleKey: "app_security_engineer",
+      title: "Mobile Security Engineer",
+      description:
+        "Owns mobile threat modelling, secure storage, authentication hardening, permissions and vulnerability assessment against OWASP MASVS.",
+      isLead: false,
+      canDelegateTo: Object.freeze(["app_qa_engineer", "app_release_devops_engineer"]),
+    }),
+    Object.freeze({
+      roleKey: "app_performance_engineer",
+      title: "Mobile Performance Engineer",
+      description:
+        "Owns startup time, memory, battery, network, rendering and application optimisation, with measured before/after evidence.",
+      isLead: false,
+      canDelegateTo: Object.freeze(["app_qa_engineer", "app_release_devops_engineer"]),
+    }),
+    Object.freeze({
+      roleKey: "app_qa_engineer",
+      title: "Mobile QA Engineer",
+      description:
+        "Owns test planning, automation, regression matrices and device compatibility; does not author production features.",
+      isLead: false,
+      canDelegateTo: Object.freeze(["app_release_devops_engineer"]),
+    }),
+    Object.freeze({
+      roleKey: "app_release_devops_engineer",
+      title: "Release & DevOps Engineer",
+      description:
+        "Owns build automation, code signing, CI/CD, store deployment and release monitoring behind human approval gates.",
+      isLead: false,
+      canDelegateTo: Object.freeze([]),
+    }),
+    Object.freeze({
+      roleKey: "app_qa_specialist",
+      title: "Independent App QA & Security Reviewer",
+      description:
+        "Independent final quality gate: verifies delivered app artifacts against acceptance criteria, platform behaviour, security and evidence requirements.",
+      isLead: false,
+      canDelegateTo: Object.freeze([]),
+    }),
+  ]),
+  acceptanceCriteria: Object.freeze([
+    "Deliver concrete app artifacts, architecture decisions, or verified implementation files",
+    "Address platform permissions, offline/error states, security, accessibility and performance constraints",
+    "Include verifiable output references, observed build/test evidence, and recommended next steps",
+  ]),
+  allowedTools: Object.freeze([
+    "web_search",
+    "fetch_page",
+    "fetch_webpage",
+    "load_skill",
+    "load_skill_reference",
+    "ui_ux_catalog_search",
+    "workspace_file_list",
+    "workspace_file_read",
+    "workspace_file_write",
+    "delegate_specialist_subtask",
+    "request_human_approval",
+  ]),
+  limits: Object.freeze({
+    maxDelegationDepth: 2,
+    maxStepsPerAgent: 6,
+    maxTotalAgentCalls: 14,
+    timeoutMs: 120000,
+    maxTokenBudget: 72000,
+    maxAttempts: 4,
+  }),
+  expectedOutputFormat:
+    "Structured specialist report with summary, workCompleted, outputReferences, decisionsMade, outstandingIssues, errorsOrLimitations, and recommendedNextSteps.",
+  relevantProfileDomains: Object.freeze([
+    "goals",
+    "challenges",
+    "communication",
+    "resources",
+    "twin_preferences",
+  ] satisfies readonly ProfileDomain[]),
+  approvalTriggers: Object.freeze([
+    "external_publication",
+    "destructive_file_operation",
+    "resource_modification",
+  ] satisfies readonly ApprovalActionType[]),
+});
+
 const WEB_DEVELOPMENT_LEGACY_LIMITS: SpecialistTeamLimits = Object.freeze({
   maxDelegationDepth: 1,
   maxStepsPerAgent: 5,
@@ -487,7 +717,21 @@ function webDevTeamV2Enabled(): boolean {
   return process.env.WEB_DEV_TEAM_V2_ENABLED === "true";
 }
 
+function appDevTeamV2Enabled(): boolean {
+  return process.env.APP_DEV_TEAM_V2_ENABLED === "true";
+}
+
+/** Resolve the v2 rollout flag for the department that owns each team. */
+export function isTeamV2Enabled(key: SpecialistTeamKey): boolean {
+  if (key === "web_development") return webDevTeamV2Enabled();
+  if (key === "app_development") return appDevTeamV2Enabled();
+  return false;
+}
+
 export function getSpecialistTeam(key: SpecialistTeamKey): SpecialistTeamSpec {
+  if (key === "app_development" && appDevTeamV2Enabled()) {
+    return APP_DEVELOPMENT_V2_SPEC;
+  }
   const team = SPECIALIST_TEAMS[key];
   if (key === "web_development" && !webDevTeamV2Enabled()) {
     return { ...team, limits: WEB_DEVELOPMENT_LEGACY_LIMITS };

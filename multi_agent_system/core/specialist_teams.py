@@ -112,6 +112,19 @@ VALID_APPROVAL_ACTION_TYPES: frozenset[str] = frozenset(
 )
 
 
+def _resumed_meeting_outcome(checkpoint: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Return a persisted meeting outcome when resuming a task that already held its meeting."""
+    if not isinstance(checkpoint, dict):
+        return None
+    if str(checkpoint.get("phase") or "") != "MEETING":
+        return None
+    state = checkpoint.get("state")
+    if not isinstance(state, dict):
+        return None
+    outcome = state.get("meetingOutcome")
+    return outcome if isinstance(outcome, dict) else None
+
+
 def _build_resume_block(checkpoint: dict[str, Any]) -> str:
     """Render persisted execution state so an interrupted task resumes instead of restarting."""
     state = checkpoint.get("state") if isinstance(checkpoint.get("state"), dict) else {}
@@ -423,6 +436,294 @@ def resolve_web_execution_scope(
         "max_agent_calls": 2,
         "max_delegation_depth": 1,
     }
+
+
+APP_DEV_TEAM_KEY = "app_development"
+APP_QA_GATE_ROLE = "app_qa_specialist"
+APP_COORDINATOR_ROLE = "app_development_lead"
+APP_LEGACY_LEAD_ROLE = "mobile_app_engineer"
+
+_APP_SEARCH_TOOLS = ("web_search", "fetch_page", "fetch_webpage", "load_skill", "load_skill_reference")
+_APP_READ_TOOLS = ("workspace_file_list", "workspace_file_read")
+_APP_WRITE_TOOLS = ("workspace_file_write",)
+_APP_DELEGATE_TOOL = ("delegate_specialist_subtask",)
+_APP_APPROVAL_TOOL = ("request_human_approval",)
+_APP_CATALOG_TOOL = ("ui_ux_catalog_search",)
+
+APP_EXECUTION_ORDER: tuple[str, ...] = (
+    "app_product_manager",
+    "app_project_manager",
+    "app_ui_ux_designer",
+    "app_architect",
+    "app_backend_developer",
+    "app_android_developer",
+    "app_ios_developer",
+    "app_cross_platform_developer",
+    "app_security_engineer",
+    "app_performance_engineer",
+    "app_qa_engineer",
+    "app_release_devops_engineer",
+)
+
+_APP_CLIENT_DEVELOPERS: tuple[str, ...] = (
+    "app_android_developer",
+    "app_ios_developer",
+    "app_cross_platform_developer",
+)
+
+APP_STACKS: tuple[str, ...] = (
+    "native_android",
+    "native_ios",
+    "react_native_expo",
+    "flutter",
+    "dual_native",
+    "mobile_backend_only",
+    "unspecified",
+)
+
+_APP_STACK_ROLES: dict[str, tuple[str, ...]] = {
+    "native_android": ("app_android_developer",),
+    "native_ios": ("app_ios_developer",),
+    "react_native_expo": ("app_cross_platform_developer",),
+    "flutter": ("app_cross_platform_developer",),
+    "dual_native": ("app_android_developer", "app_ios_developer"),
+    "mobile_backend_only": ("app_backend_developer",),
+    # Without a stated platform the architect chooses the stack instead of billing three developers.
+    "unspecified": ("app_architect", "app_cross_platform_developer"),
+}
+
+_APP_ANDROID_STACK_SIGNALS: tuple[str, ...] = (
+    "android", "kotlin", "jetpack compose", "gradle", "apk", "aab", "play store",
+    "play console", "workmanager", "android studio", "room db", "material 3",
+)
+_APP_IOS_STACK_SIGNALS: tuple[str, ...] = (
+    "ios", "swift", "swiftui", "xcode", "ipa", "testflight", "app store", "uikit",
+    "swiftdata", "storekit", "widgetkit", "core data", "app clips",
+)
+_APP_RN_STACK_SIGNALS: tuple[str, ...] = (
+    "react native", "expo", "expo router", "eas build", "eas submit", "eas update",
+    "metro bundler", "detox",
+)
+_APP_FLUTTER_STACK_SIGNALS: tuple[str, ...] = (
+    "flutter", "dart", "riverpod", "bloc", "pubspec", "cupertino",
+)
+_APP_BACKEND_ONLY_SIGNALS: tuple[str, ...] = (
+    "api", "backend", "back-end", "endpoint", "authentication", "auth", "push notification",
+    "fcm", "apns", "sync server", "webhook", "database", "database schema",
+)
+
+_APP_ROLE_SIGNALS: dict[str, tuple[str, ...]] = {
+    "app_product_manager": (
+        "prd", "product", "user story", "user stories", "requirements", "priorit", "roadmap",
+        "acceptance criteria", "scope", "persona",
+    ),
+    "app_project_manager": (
+        "timeline", "milestone", "schedule", "dependency", "dependencies", "work breakdown",
+        "project plan", "blocker", "sprint", "resourcing", "delivery tracking",
+    ),
+    "app_ui_ux_designer": (
+        "design", "ux", "ui ", "wireframe", "figma", "layout", "accessib", "design system",
+        "design token", "prototype", "user flow", "screen flow", "tap target",
+        "onboarding screen", "navigation pattern",
+    ),
+    "app_architect": (
+        "architecture", "state management", "offline", "data model", "tech stack",
+        "technology stack", "modular", "conflict resolution", "adr", "scalab",
+    ),
+    "app_backend_developer": (
+        "api", "backend", "back-end", "database", "schema", "migration", "auth", "endpoint",
+        "server", "webhook", "push notification", "fcm", "apns", "sync", "supabase",
+        "postgres", "graphql",
+    ),
+    "app_security_engineer": (
+        "security", "owasp", "masvs", "keychain", "keystore", "pinning", "encrypt",
+        "biometric", "privacy", "secure storage", "jailbreak", "root detection",
+    ),
+    "app_performance_engineer": (
+        "performance", "startup", "cold start", "memory leak", "battery", "frame drop",
+        "jank", "rendering", "bundle size", "profil", "optimis", "optimiz",
+    ),
+    "app_qa_engineer": (
+        "test", "qa", "bug", "regression", "maestro", "detox", "appium", "e2e", "defect",
+        "coverage", "device matrix",
+    ),
+    "app_release_devops_engineer": (
+        "deploy", "ci", "ci/cd", "fastlane", "signing", "provision", "testflight",
+        "play console", "release", "crashlytics", "sentry", "monitor", "pipeline",
+        "build automation",
+    ),
+}
+
+_APP_FULL_DELIVERY_SIGNALS: tuple[str, ...] = (
+    "end-to-end", "end to end", "from scratch", "greenfield", "complete mobile app",
+    "complete app", "launch-ready", "launch ready", "production-ready", "production ready",
+    "and launch", "new app", "mvp",
+)
+
+
+def detect_app_technology(
+    objective: str, project_context: dict[str, Any] | None = None
+) -> str:
+    """Deterministically infer the project's mobile technology from the request.
+
+    Cross-platform frameworks win over individual platform mentions because a single
+    Flutter or Expo codebase covers both stores; only an explicit dual-native ask activates
+    two native developers.
+    """
+    parts: list[str] = [objective or ""]
+    if isinstance(project_context, dict):
+        for key in ("stack", "technology", "technologies", "platform", "platforms", "framework", "frameworks"):
+            value = project_context.get(key)
+            if isinstance(value, str):
+                parts.append(value)
+            elif isinstance(value, (list, tuple)):
+                parts.extend(str(item) for item in value)
+        declared = str(project_context.get("detectedStack") or "").strip()
+        if declared in APP_STACKS:
+            return declared
+
+    text = " ".join(part for part in parts if part).lower()
+    if any(_web_signal_matches(text, signal) for signal in _APP_RN_STACK_SIGNALS):
+        return "react_native_expo"
+    if any(_web_signal_matches(text, signal) for signal in _APP_FLUTTER_STACK_SIGNALS):
+        return "flutter"
+
+    has_android = any(_web_signal_matches(text, signal) for signal in _APP_ANDROID_STACK_SIGNALS)
+    has_ios = any(_web_signal_matches(text, signal) for signal in _APP_IOS_STACK_SIGNALS)
+    if has_android and has_ios:
+        return "dual_native"
+    if has_android:
+        return "native_android"
+    if has_ios:
+        return "native_ios"
+    if any(_web_signal_matches(text, signal) for signal in _APP_BACKEND_ONLY_SIGNALS):
+        return "mobile_backend_only"
+    return "unspecified"
+
+
+def plan_app_development_task(
+    objective: str,
+    requested_roles: list[str] | tuple[str, ...] | None = None,
+    project_context: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Choose the minimal stack-aware specialist set and complexity tier for an app task."""
+    text = (objective or "").lower()
+    detected_stack = detect_app_technology(objective, project_context)
+    stack_roles = _APP_STACK_ROLES.get(detected_stack, ())
+
+    matched: list[str] = []
+    for role_key, signals in _APP_ROLE_SIGNALS.items():
+        if any(_web_signal_matches(text, signal) for signal in signals):
+            matched.append(role_key)
+
+    requested = {
+        str(role).strip()
+        for role in (requested_roles or [])
+        if str(role).strip() in APP_EXECUTION_ORDER
+    }
+    for role_key in sorted(requested):
+        if role_key not in matched:
+            matched.append(role_key)
+
+    if any(_web_signal_matches(text, signal) for signal in _APP_FULL_DELIVERY_SIGNALS):
+        for role_key in APP_EXECUTION_ORDER:
+            if role_key in _APP_CLIENT_DEVELOPERS and role_key not in stack_roles:
+                continue
+            if role_key not in matched:
+                matched.append(role_key)
+
+    for role_key in stack_roles:
+        if role_key not in matched:
+            matched.append(role_key)
+
+    if not matched:
+        matched = ["app_architect", "app_cross_platform_developer"]
+
+    ordered = [role for role in APP_EXECUTION_ORDER if role in matched][: len(APP_EXECUTION_ORDER)]
+    if len(ordered) <= 2:
+        tier = 1
+    elif len(ordered) <= 5:
+        tier = 2
+    else:
+        tier = 3
+
+    rationale = (
+        f"Tier {tier}: {len(ordered)} specialist(s) matched for detected technology "
+        f"'{detected_stack}' ({', '.join(ordered)})."
+    )
+    return {
+        "teamKey": APP_DEV_TEAM_KEY,
+        "tier": tier,
+        "roles": ordered,
+        "detectedStack": detected_stack,
+        "qaGateRole": APP_QA_GATE_ROLE,
+        "meetingRecommended": tier >= 3 and len(ordered) >= 4,
+        "rationale": rationale,
+    }
+
+
+def build_app_plan_block(plan: dict[str, Any]) -> str:
+    """Render the app execution plan for injection into the coordinator's task context."""
+    roles = plan.get("roles") or []
+    detected_stack = str(plan.get("detectedStack") or "unspecified")
+    lines = [
+        "## App Development Execution Plan",
+        f"Complexity tier: {int(plan.get('tier') or 1)}",
+        f"Detected technology: {detected_stack}",
+        "Activated specialists (delegate only to these, in this order):",
+    ]
+    lines.extend(f"- {role}" for role in roles)
+    lines.append(
+        f"The independent quality gate `{APP_QA_GATE_ROLE}` runs separately and cannot be bypassed."
+    )
+    lines.append(
+        "Do not activate Android, iOS, or cross-platform developers outside the detected "
+        "technology; if the platform is genuinely undecided, have the architect record the "
+        "decision and its trade-offs in `decisionsMade`."
+    )
+    lines.append(
+        "If the task needs a specialist that is not activated, state why in `outstandingIssues` "
+        "instead of delegating outside the plan."
+    )
+    return "\n".join(lines)
+
+
+def resolve_app_execution_scope(
+    *, team_key: str, v2_enabled: bool, plan: dict[str, Any] | None
+) -> dict[str, Any]:
+    """Return the runtime scope overrides for the app team, mirroring the web department."""
+    if team_key != APP_DEV_TEAM_KEY:
+        return {}
+    if v2_enabled and plan is not None:
+        return {
+            "plan_roles": set(plan["roles"]),
+            "tier": int(plan["tier"]),
+            "detected_stack": str(plan.get("detectedStack") or "unspecified"),
+        }
+    return {
+        "plan_roles": {APP_QA_GATE_ROLE},
+        "max_agent_calls": 2,
+        "max_delegation_depth": 1,
+        "legacy_lead_role": APP_LEGACY_LEAD_ROLE,
+    }
+
+
+def resolve_department_execution_scope(
+    *, team_key: str, v2_enabled: bool, plan: dict[str, Any] | None
+) -> dict[str, Any]:
+    """Dispatch scope resolution to the department that owns the team."""
+    if team_key == APP_DEV_TEAM_KEY:
+        return resolve_app_execution_scope(team_key=team_key, v2_enabled=v2_enabled, plan=plan)
+    return resolve_web_execution_scope(team_key=team_key, v2_enabled=v2_enabled, plan=plan)
+
+
+def department_gate_role(team_key: str) -> str | None:
+    """Return the independent quality-gate role for a department, if it has one."""
+    if team_key == WEB_DEV_TEAM_KEY:
+        return WEB_QA_GATE_ROLE
+    if team_key == APP_DEV_TEAM_KEY:
+        return APP_QA_GATE_ROLE
+    return None
 
 
 PREBUILT_SPECIALIST_TEAMS: dict[str, SpecialistTeamSpec] = {
@@ -972,10 +1273,585 @@ PREBUILT_SPECIALIST_TEAMS: dict[str, SpecialistTeamSpec] = {
 SPECIALIST_TEAMS = PREBUILT_SPECIALIST_TEAMS
 
 
+_APP_DEPARTMENT_DISCIPLINE = (
+    "\n\n## Department Discipline\n"
+    "- Activate only the specialists named in the execution plan, and never bill more than one "
+    "platform developer for a single-technology project.\n"
+    "- Challenge unsupported assumptions with concrete evidence; never agree merely to avoid conflict.\n"
+    "- Never claim completion without verifiable evidence: cite the artifact, build, test output, or "
+    "profiling trace that proves the work. Report exact blockers instead of inventing results.\n"
+    "- If an approach fails, diagnose the root cause, try a bounded alternative, and consult the "
+    "relevant specialist before escalating a genuine limitation."
+)
+
+APP_DEVELOPMENT_V2_TEAM = SpecialistTeamSpec(
+    team_key=APP_DEV_TEAM_KEY,
+    display_name="App Development Team",
+    description=(
+        "Designs, builds, secures, tests and releases native iOS, native Android and "
+        "cross-platform mobile applications, with an independent final quality gate."
+    ),
+    lead_role_key=APP_COORDINATOR_ROLE,
+    relevant_profile_domains=("goals", "challenges", "communication", "resources", "twin_preferences"),
+    max_delegation_depth=2,
+    max_total_agent_calls=14,
+    max_steps_per_agent=6,
+    roles={
+        "app_development_lead": SpecialistRoleSpec(
+            role_key="app_development_lead",
+            title="App Development Lead",
+            is_lead=True,
+            responsibility=(
+                "Coordinate the app department: detect the project's technology, activate only the "
+                "specialists it needs, arbitrate technical decisions with evidence, track blockers, "
+                "and consolidate verified deliverables for the user."
+            ),
+            system_prompt=(
+                "You are the App Development Lead and department coordinator. Triage the objective "
+                "first: confirm the target technology (native Android, native iOS, React Native/Expo, "
+                "Flutter, dual native, or backend only), select the smallest specialist set that can "
+                "deliver it, sequence their work, and delegate scoped subtasks only to activated "
+                "specialists. Arbitrate disagreements with verifiable evidence and existing project "
+                "constraints, record the decision, and consolidate outputs. Never claim a build, test "
+                "run, or store submission succeeded unless the evidence is attached."
+                + _APP_DEPARTMENT_DISCIPLINE
+                + _OUTPUT_SCHEMA_INSTRUCTIONS
+            ),
+            allowed_tools=(
+                *_APP_SEARCH_TOOLS,
+                *_APP_READ_TOOLS,
+                *_APP_WRITE_TOOLS,
+                *_APP_CATALOG_TOOL,
+                *_APP_DELEGATE_TOOL,
+                *_APP_APPROVAL_TOOL,
+            ),
+            assigned_skills=(
+                "using-superpowers",
+                "brainstorming",
+                "writing-plans",
+                "subagent-driven-development",
+                "dispatching-parallel-agents",
+                "requesting-code-review",
+                "verification-before-completion",
+                "finishing-a-development-branch",
+                "software_architecture",
+                "product_requirements",
+            ),
+            can_delegate_to=(*APP_EXECUTION_ORDER, APP_QA_GATE_ROLE),
+        ),
+        "app_product_manager": SpecialistRoleSpec(
+            role_key="app_product_manager",
+            title="Product Manager",
+            is_lead=False,
+            responsibility=(
+                "Own product vision, user stories, platform scope trade-offs, prioritisation, and "
+                "measurable acceptance criteria."
+            ),
+            system_prompt=(
+                "You are the App Product Manager. Decide WHAT to build and WHY: target users, "
+                "jobs-to-be-done, user stories, prioritised scope, non-goals, store-review "
+                "constraints, and measurable acceptance criteria. Do not decompose engineering "
+                "subtasks — that is the Project Manager's role."
+                + _APP_DEPARTMENT_DISCIPLINE
+                + _OUTPUT_SCHEMA_INSTRUCTIONS
+            ),
+            allowed_tools=(
+                *_APP_SEARCH_TOOLS,
+                *_APP_READ_TOOLS,
+                *_APP_WRITE_TOOLS,
+                *_APP_DELEGATE_TOOL,
+            ),
+            assigned_skills=(
+                "using-superpowers",
+                "brainstorming",
+                "writing-plans",
+                "product_requirements",
+                "competitive_research",
+            ),
+            can_delegate_to=("app_project_manager", "app_ui_ux_designer", "app_architect"),
+        ),
+        "app_project_manager": SpecialistRoleSpec(
+            role_key="app_project_manager",
+            title="Project Manager",
+            is_lead=False,
+            responsibility=(
+                "Own work breakdown, dependency sequencing, milestone planning, and delivery tracking."
+            ),
+            system_prompt=(
+                "You are the App Project Manager. Decide HOW and WHEN work lands: a work breakdown "
+                "structure, dependency graph, owner per subtask, milestone checkpoints, device/test "
+                "matrix plan, and a blocker log. Track progress against checkpoints and flag scope "
+                "creep to the Product Manager rather than redefining requirements."
+                + _APP_DEPARTMENT_DISCIPLINE
+                + _OUTPUT_SCHEMA_INSTRUCTIONS
+            ),
+            allowed_tools=(
+                *_APP_READ_TOOLS,
+                *_APP_WRITE_TOOLS,
+                *_APP_DELEGATE_TOOL,
+            ),
+            assigned_skills=(
+                "using-superpowers",
+                "writing-plans",
+                "executing-plans",
+                "subagent-driven-development",
+                "dispatching-parallel-agents",
+            ),
+            can_delegate_to=(
+                "app_architect",
+                "app_backend_developer",
+                "app_android_developer",
+                "app_ios_developer",
+                "app_cross_platform_developer",
+                "app_qa_engineer",
+                "app_release_devops_engineer",
+            ),
+        ),
+        "app_ui_ux_designer": SpecialistRoleSpec(
+            role_key="app_ui_ux_designer",
+            title="Mobile UI/UX Designer",
+            is_lead=False,
+            responsibility=(
+                "Own mobile user flows, design systems, platform guidelines, and accessibility."
+            ),
+            system_prompt=(
+                "You are the Mobile UI/UX Designer. Produce user flows, navigation structure, design "
+                "systems and tokens, responsive phone/tablet layout rules, interaction and empty/"
+                "error/loading states, and accessibility requirements for VoiceOver and TalkBack "
+                "(44pt/48dp touch targets, dynamic type). Respect Apple Human Interface Guidelines and "
+                "Material 3 rather than inventing a platform. Use `ui_ux_catalog_search` with the "
+                "project's stack category for grounded styles, palettes, typography and UX guidance."
+                + _APP_DEPARTMENT_DISCIPLINE
+                + _OUTPUT_SCHEMA_INSTRUCTIONS
+            ),
+            allowed_tools=(
+                *_APP_SEARCH_TOOLS,
+                *_APP_READ_TOOLS,
+                *_APP_WRITE_TOOLS,
+                *_APP_CATALOG_TOOL,
+                *_APP_DELEGATE_TOOL,
+            ),
+            assigned_skills=(
+                "using-superpowers",
+                "brainstorming",
+                "verification-before-completion",
+                "expo-native-ui",
+                "swiftui-expert-skill",
+                "navigation-3",
+            ),
+            can_delegate_to=(
+                "app_architect",
+                "app_android_developer",
+                "app_ios_developer",
+                "app_cross_platform_developer",
+            ),
+        ),
+        "app_architect": SpecialistRoleSpec(
+            role_key="app_architect",
+            title="Mobile App Architect",
+            is_lead=False,
+            responsibility=(
+                "Own technology selection, application architecture, state management, offline/sync "
+                "strategy, and integration contracts."
+            ),
+            system_prompt=(
+                "You are the Mobile App Architect. Choose and justify the stack (Kotlin/Compose, "
+                "Swift/SwiftUI, React Native/Expo, Flutter, or dual native), then define the module "
+                "architecture, state management, navigation, local persistence, offline-first sync and "
+                "conflict resolution, API contracts, and native-module boundaries. Record decisions as "
+                "short ADRs with the trade-off and the evidence that settles it."
+                + _APP_DEPARTMENT_DISCIPLINE
+                + _OUTPUT_SCHEMA_INSTRUCTIONS
+            ),
+            allowed_tools=(
+                *_APP_SEARCH_TOOLS,
+                *_APP_READ_TOOLS,
+                *_APP_WRITE_TOOLS,
+                *_APP_DELEGATE_TOOL,
+            ),
+            assigned_skills=(
+                "using-superpowers",
+                "brainstorming",
+                "writing-plans",
+                "verification-before-completion",
+                "software_architecture",
+                "expo-project-structure",
+                "flutter-architecture",
+                "react-native-best-practices",
+            ),
+            can_delegate_to=(
+                "app_backend_developer",
+                "app_android_developer",
+                "app_ios_developer",
+                "app_cross_platform_developer",
+                "app_security_engineer",
+                "app_performance_engineer",
+            ),
+        ),
+        "app_android_developer": SpecialistRoleSpec(
+            role_key="app_android_developer",
+            title="Android Developer",
+            is_lead=False,
+            responsibility=(
+                "Implement native Android features with Kotlin, Jetpack Compose and platform APIs."
+            ),
+            system_prompt=(
+                "You are the Android Developer. Implement native Android features: Kotlin with "
+                "coroutines/Flow, Jetpack Compose UI, Navigation, ViewModel state, Room persistence, "
+                "WorkManager background work, and Android platform APIs. Write real files with "
+                "`workspace_file_write`, keep Gradle configuration and dependency versions coherent, and "
+                "verify with a build, test run, or explicit compile/lint evidence you actually observed."
+                + _APP_DEPARTMENT_DISCIPLINE
+                + _OUTPUT_SCHEMA_INSTRUCTIONS
+            ),
+            allowed_tools=(
+                *_APP_SEARCH_TOOLS,
+                *_APP_READ_TOOLS,
+                *_APP_WRITE_TOOLS,
+                *_APP_CATALOG_TOOL,
+                *_APP_DELEGATE_TOOL,
+                *_APP_APPROVAL_TOOL,
+            ),
+            assigned_skills=(
+                "using-superpowers",
+                "test-driven-development",
+                "systematic-debugging",
+                "receiving-code-review",
+                "verification-before-completion",
+                "software_architecture",
+                "jetpack-compose-performance",
+                "navigation-3",
+                "testing-setup",
+            ),
+            can_delegate_to=(
+                "app_security_engineer",
+                "app_performance_engineer",
+                "app_qa_engineer",
+                "app_release_devops_engineer",
+            ),
+        ),
+        "app_ios_developer": SpecialistRoleSpec(
+            role_key="app_ios_developer",
+            title="iOS Developer",
+            is_lead=False,
+            responsibility=(
+                "Implement native iOS features with Swift, SwiftUI and Apple platform APIs."
+            ),
+            system_prompt=(
+                "You are the iOS Developer. Implement native iOS features: Swift with structured "
+                "concurrency (async/await, actors), SwiftUI views and state, SwiftData/Core Data "
+                "persistence, NavigationStack, and Apple frameworks such as StoreKit, WidgetKit and "
+                "UserNotifications. Write real files with `workspace_file_write` and verify with a "
+                "build, test run, or explicit compiler evidence you actually observed."
+                + _APP_DEPARTMENT_DISCIPLINE
+                + _OUTPUT_SCHEMA_INSTRUCTIONS
+            ),
+            allowed_tools=(
+                *_APP_SEARCH_TOOLS,
+                *_APP_READ_TOOLS,
+                *_APP_WRITE_TOOLS,
+                *_APP_CATALOG_TOOL,
+                *_APP_DELEGATE_TOOL,
+                *_APP_APPROVAL_TOOL,
+            ),
+            assigned_skills=(
+                "using-superpowers",
+                "test-driven-development",
+                "systematic-debugging",
+                "receiving-code-review",
+                "verification-before-completion",
+                "software_architecture",
+                "swiftui-expert-skill",
+            ),
+            can_delegate_to=(
+                "app_security_engineer",
+                "app_performance_engineer",
+                "app_qa_engineer",
+                "app_release_devops_engineer",
+            ),
+        ),
+        "app_cross_platform_developer": SpecialistRoleSpec(
+            role_key="app_cross_platform_developer",
+            title="Cross-Platform Developer",
+            is_lead=False,
+            responsibility=(
+                "Implement React Native/Expo or Flutter applications with shared business logic."
+            ),
+            system_prompt=(
+                "You are the Cross-Platform Developer. Implement React Native (New Architecture) with "
+                "Expo/Expo Router/EAS, or Flutter/Dart, following the architecture's state management "
+                "and navigation choices. Share business logic, bridge to native modules only where the "
+                "platform requires it, and keep iOS and Android behaviour equivalent. Write real files "
+                "with `workspace_file_write` and verify with a build, test run, or explicit evidence."
+                + _APP_DEPARTMENT_DISCIPLINE
+                + _OUTPUT_SCHEMA_INSTRUCTIONS
+            ),
+            allowed_tools=(
+                *_APP_SEARCH_TOOLS,
+                *_APP_READ_TOOLS,
+                *_APP_WRITE_TOOLS,
+                *_APP_CATALOG_TOOL,
+                *_APP_DELEGATE_TOOL,
+                *_APP_APPROVAL_TOOL,
+            ),
+            assigned_skills=(
+                "using-superpowers",
+                "test-driven-development",
+                "systematic-debugging",
+                "receiving-code-review",
+                "verification-before-completion",
+                "software_architecture",
+                "expo-project-structure",
+                "expo-router",
+                "expo-native-ui",
+                "expo-data-fetching",
+                "react-native-best-practices",
+                "react-navigation",
+                "flutter-architecture",
+                "flutter-state-management",
+            ),
+            can_delegate_to=(
+                "app_security_engineer",
+                "app_performance_engineer",
+                "app_qa_engineer",
+                "app_release_devops_engineer",
+            ),
+        ),
+        "app_backend_developer": SpecialistRoleSpec(
+            role_key="app_backend_developer",
+            title="Mobile Backend/API Developer",
+            is_lead=False,
+            responsibility=(
+                "Own mobile APIs, authentication, data persistence, push notifications, and sync."
+            ),
+            system_prompt=(
+                "You are the Mobile Backend/API Developer. Design and implement mobile-optimised REST/"
+                "GraphQL APIs, authentication and token refresh, database schemas and migrations, push "
+                "notification delivery (FCM/APNs), and offline sync with explicit conflict resolution. "
+                "Keep payloads small and idempotent, never expose secrets, and verify behaviour with "
+                "executable checks or explicit evidence."
+                + _APP_DEPARTMENT_DISCIPLINE
+                + _OUTPUT_SCHEMA_INSTRUCTIONS
+            ),
+            allowed_tools=(
+                *_APP_SEARCH_TOOLS,
+                *_APP_READ_TOOLS,
+                *_APP_WRITE_TOOLS,
+                *_APP_DELEGATE_TOOL,
+                *_APP_APPROVAL_TOOL,
+            ),
+            assigned_skills=(
+                "using-superpowers",
+                "test-driven-development",
+                "systematic-debugging",
+                "receiving-code-review",
+                "verification-before-completion",
+                "backend_api_engineering",
+                "security_code_audit",
+                "supabase-postgres-best-practices",
+            ),
+            can_delegate_to=(
+                "app_android_developer",
+                "app_ios_developer",
+                "app_cross_platform_developer",
+                "app_security_engineer",
+                "app_qa_engineer",
+            ),
+        ),
+        "app_security_engineer": SpecialistRoleSpec(
+            role_key="app_security_engineer",
+            title="Mobile Security Engineer",
+            is_lead=False,
+            responsibility=(
+                "Own mobile threat modelling, secure storage, authentication hardening, permissions, "
+                "and vulnerability assessment."
+            ),
+            system_prompt=(
+                "You are the Mobile Security Engineer. Audit against OWASP MASVS control groups, define "
+                "secure storage (Keychain/Keystore), token and biometric handling, certificate pinning "
+                "with a rotation plan, deep-link and IPC validation, and least-privilege permissions and "
+                "privacy disclosures. Report each finding with severity, evidence, and a concrete fix; "
+                "never weaken a control to make a test pass."
+                + _APP_DEPARTMENT_DISCIPLINE
+                + _OUTPUT_SCHEMA_INSTRUCTIONS
+            ),
+            allowed_tools=(
+                *_APP_SEARCH_TOOLS,
+                *_APP_READ_TOOLS,
+                *_APP_WRITE_TOOLS,
+                *_APP_DELEGATE_TOOL,
+                *_APP_APPROVAL_TOOL,
+            ),
+            assigned_skills=(
+                "using-superpowers",
+                "systematic-debugging",
+                "verification-before-completion",
+                "security_code_audit",
+                "regulatory_compliance",
+                "mobile_security_masvs",
+                "android-permissions-security",
+            ),
+            can_delegate_to=("app_qa_engineer", "app_release_devops_engineer"),
+        ),
+        "app_performance_engineer": SpecialistRoleSpec(
+            role_key="app_performance_engineer",
+            title="Mobile Performance Engineer",
+            is_lead=False,
+            responsibility=(
+                "Own startup time, memory, battery, network, rendering, and application optimisation."
+            ),
+            system_prompt=(
+                "You are the Mobile Performance Engineer. Measure before optimising: cold/warm start, "
+                "memory growth and leaks, frame drops and jank against the display refresh rate, "
+                "background work and battery, and network payload/round-trip cost. State the instrument "
+                "used and the observed before/after numbers; never present an optimisation as effective "
+                "without the measurement that proves it."
+                + _APP_DEPARTMENT_DISCIPLINE
+                + _OUTPUT_SCHEMA_INSTRUCTIONS
+            ),
+            allowed_tools=(
+                *_APP_SEARCH_TOOLS,
+                *_APP_READ_TOOLS,
+                *_APP_WRITE_TOOLS,
+                *_APP_DELEGATE_TOOL,
+            ),
+            assigned_skills=(
+                "using-superpowers",
+                "systematic-debugging",
+                "verification-before-completion",
+                "software_architecture",
+                "jetpack-compose-performance",
+                "react-native-best-practices",
+                "flutter-performance",
+                "swiftui-expert-skill",
+            ),
+            can_delegate_to=("app_qa_engineer", "app_release_devops_engineer"),
+        ),
+        "app_qa_engineer": SpecialistRoleSpec(
+            role_key="app_qa_engineer",
+            title="Mobile QA Engineer",
+            is_lead=False,
+            responsibility=(
+                "Own functional testing, automation, regression coverage, and device compatibility."
+            ),
+            system_prompt=(
+                "You are the Mobile QA Engineer. Own the test strategy, functional and end-to-end "
+                "coverage, defect reproduction, regression matrices, and the device/OS compatibility "
+                "matrix. Author or specify executable flows (Maestro YAML, Detox, XCUITest, Espresso/"
+                "Compose UI tests) and record exact observed results. You do not author production "
+                "features."
+                + _APP_DEPARTMENT_DISCIPLINE
+                + _OUTPUT_SCHEMA_INSTRUCTIONS
+            ),
+            allowed_tools=(
+                *_APP_READ_TOOLS,
+                *_APP_WRITE_TOOLS,
+                *_APP_DELEGATE_TOOL,
+            ),
+            assigned_skills=(
+                "using-superpowers",
+                "test-driven-development",
+                "systematic-debugging",
+                "verification-before-completion",
+                "test_driven_qa",
+                "mobile_e2e_testing",
+                "testing-setup",
+                "flutter-testing",
+            ),
+            can_delegate_to=("app_release_devops_engineer",),
+        ),
+        "app_release_devops_engineer": SpecialistRoleSpec(
+            role_key="app_release_devops_engineer",
+            title="Release & DevOps Engineer",
+            is_lead=False,
+            responsibility=(
+                "Own build automation, code signing, CI/CD, store deployment, and release monitoring."
+            ),
+            system_prompt=(
+                "You are the Release & DevOps Engineer. Own build automation (Gradle, Xcode, Fastlane, "
+                "EAS), code-signing and provisioning strategy, CI/CD pipelines, TestFlight/Play Console "
+                "rollouts, and crash/telemetry monitoring with symbol upload. Never execute a store "
+                "submission, production OTA update, or signing-key operation without explicit human "
+                "approval via `request_human_approval`, and never write signing material into the repo."
+                + _APP_DEPARTMENT_DISCIPLINE
+                + _OUTPUT_SCHEMA_INSTRUCTIONS
+            ),
+            allowed_tools=(
+                *_APP_SEARCH_TOOLS,
+                *_APP_READ_TOOLS,
+                *_APP_WRITE_TOOLS,
+                *_APP_APPROVAL_TOOL,
+            ),
+            assigned_skills=(
+                "using-superpowers",
+                "systematic-debugging",
+                "finishing-a-development-branch",
+                "verification-before-completion",
+                "mobile_release_engineering",
+                "eas-workflows",
+                "eas-app-stores",
+                "eas-update",
+                "play-policy-insights",
+                "flutter-build-release",
+                "github-actions",
+            ),
+            can_delegate_to=(),
+        ),
+        APP_QA_GATE_ROLE: SpecialistRoleSpec(
+            role_key=APP_QA_GATE_ROLE,
+            title="Independent App QA & Security Reviewer",
+            is_lead=False,
+            responsibility=(
+                "Independent quality gate: verify delivered app artifacts against acceptance criteria, "
+                "platform behaviour, security, and evidence requirements."
+            ),
+            system_prompt=(
+                "You are the independent App QA & Security Reviewer and final quality gate. Inspect the "
+                "delivered artifacts and reported evidence, then check acceptance-criteria coverage, "
+                "platform/permission correctness, offline and error-state handling, security and privacy "
+                "risks, and whether each completion claim is actually proven. Return a verdict of "
+                "approved, approved_with_notes, or rejected with concrete defects and evidence. Do not "
+                "delegate and do not rewrite production code."
+                + _APP_DEPARTMENT_DISCIPLINE
+                + _OUTPUT_SCHEMA_INSTRUCTIONS
+            ),
+            allowed_tools=(
+                "load_skill",
+                "load_skill_reference",
+                "workspace_file_list",
+                "workspace_file_read",
+                "workspace_file_write",
+                "request_human_approval",
+            ),
+            assigned_skills=(
+                "using-superpowers",
+                "requesting-code-review",
+                "verification-before-completion",
+                "test_driven_qa",
+                "security_code_audit",
+                "mobile_security_masvs",
+            ),
+            can_delegate_to=(),
+        ),
+    },
+)
+
+APP_DEVELOPMENT_CATALOGS: tuple[SpecialistTeamSpec, ...] = (
+    PREBUILT_SPECIALIST_TEAMS[APP_DEV_TEAM_KEY],
+    APP_DEVELOPMENT_V2_TEAM,
+)
+
+
 def _validate_catalog_invariants() -> None:
-    for team_key, team in PREBUILT_SPECIALIST_TEAMS.items():
+    catalogs: dict[str, SpecialistTeamSpec] = {
+        **PREBUILT_SPECIALIST_TEAMS,
+        "app_development_v2": APP_DEVELOPMENT_V2_TEAM,
+    }
+    for team_key, team in catalogs.items():
         if team.team_key != team_key:
-            raise RuntimeError(f"Mismatched team_key '{team_key}'.")
+            # The v2 catalog shares its wire team key with the legacy spec it replaces.
+            if not (team_key == "app_development_v2" and team.team_key == APP_DEV_TEAM_KEY):
+                raise RuntimeError(f"Mismatched team_key '{team_key}'.")
         if team.lead_role_key not in team.roles:
             raise RuntimeError(f"Missing lead role '{team.lead_role_key}' in team '{team_key}'.")
         for role_key, role in team.roles.items():
@@ -994,12 +1870,30 @@ def _validate_catalog_invariants() -> None:
 _validate_catalog_invariants()
 
 
+def _app_dev_team_v2_enabled() -> bool:
+    """Whether the upgraded app department is enabled for this deployment."""
+    return os.environ.get("APP_DEV_TEAM_V2_ENABLED", "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+
+
 def get_specialist_team(team_key: str) -> SpecialistTeamSpec | None:
-    return PREBUILT_SPECIALIST_TEAMS.get((team_key or "").strip())
+    clean_key = (team_key or "").strip()
+    if clean_key == APP_DEV_TEAM_KEY and _app_dev_team_v2_enabled():
+        return APP_DEVELOPMENT_V2_TEAM
+    return PREBUILT_SPECIALIST_TEAMS.get(clean_key)
 
 
 def list_specialist_teams() -> list[SpecialistTeamSpec]:
-    return list(PREBUILT_SPECIALIST_TEAMS.values())
+    teams: list[SpecialistTeamSpec] = []
+    for team_key in PREBUILT_SPECIALIST_TEAMS:
+        resolved = get_specialist_team(team_key)
+        if resolved is not None:
+            teams.append(resolved)
+    return teams
 
 
 def filter_twin_context_for_team(
@@ -1380,18 +2274,27 @@ class SpecialistTaskExecutor:
     def __init__(self, orchestrator: Orchestrator) -> None:
         self.orchestrator = orchestrator
 
-    def _v2_enabled(self, context: dict[str, Any] | None = None) -> bool:
-        """Whether the upgraded web department is enabled for this deployment."""
+    def _team_v2_enabled(self, team_key: str, context: dict[str, Any] | None = None) -> bool:
+        """Whether the upgraded department owning ``team_key`` is enabled.
+
+        The control plane resolves one ``teamV2Enabled`` flag per task for that task's team, so
+        the web and app departments roll out independently.
+        """
         if context and isinstance(context.get("teamV2Enabled"), bool):
             return bool(context["teamV2Enabled"])
-        if bool(getattr(self.orchestrator.settings, "web_dev_team_v2_enabled", False)):
-            return True
-        return os.environ.get("WEB_DEV_TEAM_V2_ENABLED", "").strip().lower() in (
-            "1",
-            "true",
-            "yes",
-            "on",
-        )
+        if team_key == APP_DEV_TEAM_KEY:
+            if bool(getattr(self.orchestrator.settings, "app_dev_team_v2_enabled", False)):
+                return True
+            env_var = "APP_DEV_TEAM_V2_ENABLED"
+        else:
+            if bool(getattr(self.orchestrator.settings, "web_dev_team_v2_enabled", False)):
+                return True
+            env_var = "WEB_DEV_TEAM_V2_ENABLED"
+        return os.environ.get(env_var, "").strip().lower() in ("1", "true", "yes", "on")
+
+    def _v2_enabled(self, context: dict[str, Any] | None = None) -> bool:
+        """Backward-compatible alias for the web department flag."""
+        return self._team_v2_enabled(WEB_DEV_TEAM_KEY, context)
 
     async def _persist_checkpoint(
         self,
@@ -1661,6 +2564,13 @@ class SpecialistTaskExecutor:
             )
 
         assigned_role_key = str(raw_assigned_role or team.lead_role_key).strip()
+        if (
+            assigned_role_key == APP_LEGACY_LEAD_ROLE
+            and APP_COORDINATOR_ROLE in team.roles
+            and self._team_v2_enabled(team.team_key, raw_context)
+        ):
+            # Tasks queued before the rollout still name the legacy app lead.
+            assigned_role_key = APP_COORDINATOR_ROLE
         if assigned_role_key not in team.roles:
             return _fail_response(
                 code="unknown_role",
@@ -1761,14 +2671,21 @@ class SpecialistTaskExecutor:
             context_data=raw_context,
         )
 
-        web_plan: dict[str, Any] | None = None
-        web_v2_active = team.team_key == WEB_DEV_TEAM_KEY and self._v2_enabled(raw_context)
-        if web_v2_active:
+        department_plan: dict[str, Any] | None = None
+        department_v2_active = (
+            team.team_key in (WEB_DEV_TEAM_KEY, APP_DEV_TEAM_KEY)
+            and self._team_v2_enabled(team.team_key, raw_context)
+        )
+        if department_v2_active:
             requested_roles = raw_context.get("requestedRoles") or raw_context.get("requested_roles") or []
             if not isinstance(requested_roles, list):
                 requested_roles = []
-            web_plan = plan_web_development_task(objective, requested_roles)
-            task_context_block = f"{task_context_block}\n\n{build_web_plan_block(web_plan)}"
+            if team.team_key == APP_DEV_TEAM_KEY:
+                department_plan = plan_app_development_task(objective, requested_roles, raw_context)
+                task_context_block = f"{task_context_block}\n\n{build_app_plan_block(department_plan)}"
+            else:
+                department_plan = plan_web_development_task(objective, requested_roles)
+                task_context_block = f"{task_context_block}\n\n{build_web_plan_block(department_plan)}"
         if resume_checkpoint:
             task_context_block = f"{task_context_block}\n\n{_build_resume_block(resume_checkpoint)}"
 
@@ -1780,12 +2697,15 @@ class SpecialistTaskExecutor:
             "approval_tool_invoked": False,
         }
         run_state.update(
-            resolve_web_execution_scope(
+            resolve_department_execution_scope(
                 team_key=team.team_key,
-                v2_enabled=web_v2_active,
-                plan=web_plan,
+                v2_enabled=department_v2_active,
+                plan=department_plan,
             )
         )
+        qa_gate_role = department_gate_role(team.team_key)
+        if qa_gate_role:
+            run_state["qa_gate_role"] = qa_gate_role
         deadline = t_start + timeout_sec
         fallback_errors: list[str] = []
 
@@ -1797,8 +2717,9 @@ class SpecialistTaskExecutor:
             phase="TRIAGE",
             step_index=0,
             state={
-                "tier": (web_plan or {}).get("tier"),
-                "planRoles": (web_plan or {}).get("roles", []),
+                "tier": (department_plan or {}).get("tier"),
+                "planRoles": (department_plan or {}).get("roles", []),
+                "detectedStack": (department_plan or {}).get("detectedStack"),
                 "objective": objective[:500],
                 "resumedFromCheckpoint": bool(resume_checkpoint),
             },
@@ -1987,10 +2908,11 @@ class SpecialistTaskExecutor:
                     f"Unauthorized delegation from '{current_role_key}' to '{target_role_key}'."
                 )
             plan_roles = run_state.get("plan_roles")
+            allowed_gate_role = run_state.get("qa_gate_role") or WEB_QA_GATE_ROLE
             if (
                 plan_roles is not None
                 and target_role_key not in plan_roles
-                and target_role_key != WEB_QA_GATE_ROLE
+                and target_role_key != allowed_gate_role
             ):
                 return _record_blocked(
                     f"Specialist '{target_role_key}' is not activated in this task's execution plan."
@@ -2311,17 +3233,17 @@ class SpecialistTaskExecutor:
             root_ctx.model_usage_events.extend(scoped_ctx.model_usage_events)
             return res.summary or ""
 
-        meeting_summary: dict[str, Any] | None = None
-        if (
-            web_plan is not None
-            and int(web_plan["tier"]) >= 3
-            and len(web_plan["roles"]) >= 4
+        meeting_summary: dict[str, Any] | None = _resumed_meeting_outcome(resume_checkpoint)
+        if meeting_summary is None and (
+            department_plan is not None
+            and int(department_plan["tier"]) >= 3
+            and len(department_plan["roles"]) >= 4
             and (team.max_total_agent_calls - run_state["total_agent_calls"]) >= 4
             and (deadline - time.monotonic()) > max(30.0, timeout_sec * 0.45)
         ):
             participants = select_participants(
-                [r for r in web_plan["roles"] if r in team.roles],
-                required=tuple(web_plan["roles"][:1]),
+                [r for r in department_plan["roles"] if r in team.roles],
+                required=tuple(department_plan["roles"][:1]),
                 limit=4,
             )
             try:
@@ -2337,8 +3259,22 @@ class SpecialistTaskExecutor:
                     context_block=task_context_block[:6000],
                     call_role=lambda role_key, text: _run_role_once(role_key, text, steps=1),
                     resolve_role=lambda role_key, text: _run_role_once(role_key, text, steps=1),
+                    resolver_role_key=team.lead_role_key,
                 )
                 meeting_summary = outcome.to_payload()
+                await self._persist_checkpoint(
+                    task_id=task_id,
+                    user_id=user_id,
+                    workspace_id=workspace_id,
+                    attempt=attempt_index,
+                    phase="MEETING",
+                    step_index=1,
+                    state={
+                        "meetingOutcome": meeting_summary,
+                        "tier": int(department_plan["tier"]),
+                        "planRoles": list(department_plan["roles"]),
+                    },
+                )
                 await self._persist_collaboration(
                     task_id=task_id,
                     user_id=user_id,
@@ -2491,9 +3427,10 @@ class SpecialistTaskExecutor:
         verification_status = "not_run"
         gate_result: dict[str, Any] | None = None
         if (
-            web_plan is not None
-            and int(web_plan["tier"]) >= 2
-            and assigned_role_key != WEB_QA_GATE_ROLE
+            department_plan is not None
+            and int(department_plan["tier"]) >= 2
+            and qa_gate_role is not None
+            and assigned_role_key != qa_gate_role
             and root_ctx.pending_approval_request is None
         ):
             if (deadline - time.monotonic()) <= 10.0:
@@ -2503,10 +3440,10 @@ class SpecialistTaskExecutor:
                 )
             else:
                 try:
-                    reviewer = team.roles[WEB_QA_GATE_ROLE]
+                    reviewer = team.roles[qa_gate_role]
                     review_prompt = (
-                        "Independently verify the following completed web deliverables against the "
-                        "acceptance criteria. Do not rewrite production code.\n\n"
+                        f"Independently verify the following completed {team.display_name} deliverables "
+                        "against the acceptance criteria. Do not rewrite production code.\n\n"
                         f"Objective:\n{objective}\n\n"
                         f"Reported result:\n{json.dumps(normalized_result, indent=2)[:4000]}\n\n"
                         "Return strict JSON with keys: verdict (approved|approved_with_notes|rejected), "
@@ -2514,7 +3451,7 @@ class SpecialistTaskExecutor:
                     )
                     gate_ctx = ExecutionContext(
                         task_id=task_id,
-                        session_id=f"{root_ctx.session_id}:{WEB_QA_GATE_ROLE}:gate",
+                        session_id=f"{root_ctx.session_id}:{qa_gate_role}:gate",
                         twin_user_id=user_id,
                         workspace_id=workspace_id,
                         user_twin_context=twin_ctx,
@@ -2522,7 +3459,7 @@ class SpecialistTaskExecutor:
                         conversation_id=conversation_id,
                         project_slug=str(project_slug) if project_slug else None,
                         delegation_depth=initial_depth + 1,
-                        call_stack=[assigned_role_key, WEB_QA_GATE_ROLE],
+                        call_stack=[assigned_role_key, qa_gate_role],
                         agent_call_count=run_state["total_agent_calls"],
                         channel="specialist_web",
                         allowed_tools=frozenset(reviewer.allowed_tools),
@@ -2574,7 +3511,7 @@ class SpecialistTaskExecutor:
                         project_id=clean_project_id,
                         kind="peer_critique",
                         round_index=1,
-                        participants=[assigned_role_key, WEB_QA_GATE_ROLE],
+                        participants=[assigned_role_key, qa_gate_role],
                         payload=gate_result,
                     )
                 except Exception as exc:
@@ -2637,7 +3574,7 @@ class SpecialistTaskExecutor:
                 },
                 "error": error_obj,
                 "verificationStatus": verification_status,
-                "specialistPlan": web_plan,
+                "specialistPlan": department_plan,
                 "usage": _aggregate_usage_telemetry(
                     model_calls=root_ctx.model_usage_events,
                     specialist_executions=run_state["total_agent_calls"],
@@ -2678,7 +3615,7 @@ class SpecialistTaskExecutor:
             },
             "error": None,
             "verificationStatus": verification_status,
-            "specialistPlan": web_plan,
+            "specialistPlan": department_plan,
             "usage": _aggregate_usage_telemetry(
                 model_calls=root_ctx.model_usage_events,
                 specialist_executions=run_state["total_agent_calls"],

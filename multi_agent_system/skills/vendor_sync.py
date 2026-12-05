@@ -31,6 +31,13 @@ UIUX_PACK = {
         "motion.csv",
         "react-performance.csv",
     ],
+    # Mobile stack catalogs live under `stacks/` upstream and power technology-specific design search.
+    "stackFiles": [
+        "stacks/react-native.csv",
+        "stacks/flutter.csv",
+        "stacks/swiftui.csv",
+        "stacks/jetpack-compose.csv",
+    ],
 }
 
 PACKS: list[dict[str, object]] = [
@@ -45,38 +52,60 @@ PACKS: list[dict[str, object]] = [
             ("brainstorming", "skills/brainstorming/SKILL.md", [
                 "web_architect_engineer", "web_product_manager", "web_business_analyst",
                 "web_ui_ux_designer",
+                "app_development_lead", "app_product_manager", "app_ui_ux_designer",
+                "app_architect",
             ]),
             ("writing-plans", "skills/writing-plans/SKILL.md", [
                 "web_architect_engineer", "web_product_manager", "web_project_manager",
                 "web_business_analyst",
+                "app_development_lead", "app_product_manager", "app_project_manager",
+                "app_architect",
             ]),
-            ("executing-plans", "skills/executing-plans/SKILL.md", ["web_project_manager"]),
+            ("executing-plans", "skills/executing-plans/SKILL.md", [
+                "web_project_manager", "app_project_manager",
+            ]),
             ("subagent-driven-development", "skills/subagent-driven-development/SKILL.md", [
                 "web_architect_engineer", "web_project_manager",
+                "app_development_lead", "app_project_manager",
             ]),
             ("dispatching-parallel-agents", "skills/dispatching-parallel-agents/SKILL.md", [
                 "web_architect_engineer", "web_project_manager",
+                "app_development_lead", "app_project_manager",
             ]),
             ("test-driven-development", "skills/test-driven-development/SKILL.md", [
                 "web_frontend_developer", "web_backend_developer", "web_qa_engineer",
+                "app_android_developer", "app_ios_developer", "app_cross_platform_developer",
+                "app_backend_developer", "app_qa_engineer",
             ]),
             ("systematic-debugging", "skills/systematic-debugging/SKILL.md", [
                 "web_frontend_developer", "web_backend_developer", "web_qa_engineer",
                 "web_devops_engineer",
+                "app_android_developer", "app_ios_developer", "app_cross_platform_developer",
+                "app_backend_developer", "app_qa_engineer", "app_security_engineer",
+                "app_performance_engineer", "app_release_devops_engineer",
             ]),
             ("verification-before-completion", "skills/verification-before-completion/SKILL.md", [
                 "web_architect_engineer", "web_frontend_developer", "web_backend_developer",
                 "web_qa_engineer", "web_devops_engineer", "web_seo_content_specialist",
                 "web_business_analyst", "web_ui_ux_designer", "web_qa_reviewer",
+                "app_development_lead", "app_product_manager", "app_project_manager",
+                "app_ui_ux_designer", "app_architect", "app_backend_developer",
+                "app_android_developer", "app_ios_developer", "app_cross_platform_developer",
+                "app_security_engineer", "app_performance_engineer", "app_qa_engineer",
+                "app_release_devops_engineer", "app_qa_specialist",
             ]),
             ("requesting-code-review", "skills/requesting-code-review/SKILL.md", [
                 "web_architect_engineer", "web_qa_reviewer",
+                "app_development_lead", "app_qa_specialist",
             ]),
             ("receiving-code-review", "skills/receiving-code-review/SKILL.md", [
                 "web_frontend_developer", "web_backend_developer",
+                "app_android_developer", "app_ios_developer", "app_cross_platform_developer",
+                "app_backend_developer",
             ]),
             ("finishing-a-development-branch", "skills/finishing-a-development-branch/SKILL.md", [
                 "web_devops_engineer", "web_architect_engineer",
+                "app_release_devops_engineer", "app_development_lead",
             ]),
         ],
     },
@@ -135,6 +164,114 @@ PACKS: list[dict[str, object]] = [
             ("playwright-cli", "skills/playwright-cli/SKILL.md", ["web_qa_engineer"]),
         ],
     },
+    {
+        "pack": "android-skills",
+        "repo": "android/skills",
+        "commit": "34c494c3338b336e14c8b7af7f64da7c119a7884",
+        "license": "Apache-2.0",
+        "rootLicense": "LICENSE.txt",
+        "skills": [
+            ("navigation-3", "navigation/navigation-3/SKILL.md", [
+                "app_android_developer",
+            ]),
+            ("jetpack-compose-performance", "jetpack-compose/jetpack-compose-performance/SKILL.md", [
+                "app_android_developer", "app_performance_engineer",
+            ]),
+            ("android-permissions-security", "security/android-permissions-security/SKILL.md", [
+                "app_android_developer", "app_security_engineer",
+            ]),
+            ("testing-setup", "testing/testing-setup/SKILL.md", [
+                "app_android_developer", "app_qa_engineer",
+            ]),
+            ("play-policy-insights", "play/play-policy-insights/SKILL.md", [
+                "app_release_devops_engineer",
+            ]),
+        ],
+    },
+    {
+        "pack": "expo-skills",
+        "repo": "expo/skills",
+        "commit": "1223b9b2e3e2081f6728369472601990515d9c58",
+        "license": "MIT",
+        "rootLicense": "LICENSE",
+        "skills": [
+            ("expo-project-structure", "plugins/expo/skills/expo-project-structure/SKILL.md", [
+                "app_cross_platform_developer", "app_architect",
+            ]),
+            ("expo-router", "plugins/expo/skills/expo-router/SKILL.md", [
+                "app_cross_platform_developer",
+            ]),
+            ("expo-native-ui", "plugins/expo/skills/expo-native-ui/SKILL.md", [
+                "app_cross_platform_developer", "app_ui_ux_designer",
+            ]),
+            ("expo-data-fetching", "plugins/expo/skills/expo-data-fetching/SKILL.md", [
+                "app_cross_platform_developer",
+            ]),
+            ("eas-workflows", "plugins/expo/skills/eas-workflows/SKILL.md", [
+                "app_release_devops_engineer",
+            ]),
+            ("eas-app-stores", "plugins/expo/skills/eas-app-stores/SKILL.md", [
+                "app_release_devops_engineer",
+            ]),
+            ("eas-update", "plugins/expo/skills/eas-update/SKILL.md", [
+                "app_release_devops_engineer",
+            ]),
+        ],
+    },
+    {
+        "pack": "swiftui-skills",
+        "repo": "AvdLee/SwiftUI-Agent-Skill",
+        "commit": "62bd760f005093d1e2e4de5db156e456a5f96400",
+        "license": "MIT",
+        "rootLicense": "LICENSE",
+        "skills": [
+            ("swiftui-expert-skill", "skills/swiftui-expert-skill/SKILL.md", [
+                "app_ios_developer", "app_ui_ux_designer", "app_performance_engineer",
+            ]),
+        ],
+    },
+    {
+        "pack": "react-native-skills",
+        "repo": "callstackincubator/agent-skills",
+        "commit": "59e9d17446a248b21d86f078fcd0bd2d36db1ca4",
+        "license": "MIT",
+        "rootLicense": "LICENSE",
+        "skills": [
+            ("react-native-best-practices", "skills/react-native-best-practices/SKILL.md", [
+                "app_cross_platform_developer", "app_architect", "app_performance_engineer",
+            ]),
+            ("react-navigation", "skills/react-navigation/SKILL.md", [
+                "app_cross_platform_developer",
+            ]),
+            ("github-actions", "skills/github-actions/SKILL.md", [
+                "app_release_devops_engineer",
+            ]),
+        ],
+    },
+    {
+        "pack": "flutter-skills",
+        "repo": "thienqo/flutter-skills",
+        "commit": "af9552b4f24d52c171eac6287b31500965a5b008",
+        "license": "BSD-3-Clause",
+        "rootLicense": "LICENSE",
+        "skills": [
+            ("flutter-architecture", "skills/flutter-architecture/SKILL.md", [
+                "app_cross_platform_developer", "app_architect",
+            ]),
+            ("flutter-state-management", "skills/flutter-state-management/SKILL.md", [
+                "app_cross_platform_developer",
+            ]),
+            ("flutter-testing", "skills/flutter-testing/SKILL.md", [
+                "app_cross_platform_developer", "app_qa_engineer",
+            ]),
+            ("flutter-performance", "skills/flutter-performance/SKILL.md", [
+                "app_performance_engineer", "app_cross_platform_developer",
+            ]),
+            ("flutter-build-release", "skills/flutter-build-release/SKILL.md", [
+                "app_release_devops_engineer",
+            ]),
+        ],
+    },
 ]
 
 
@@ -150,7 +287,10 @@ def main() -> int:
     data_dir = VENDOR_DIR / UIUX_PACK["pack"] / "data"
     data_dir.mkdir(parents=True, exist_ok=True)
     data_hashes: dict[str, dict[str, object]] = {}
-    for filename in UIUX_PACK["dataFiles"]:  # type: ignore[union-attr]
+    uiux_files = list(UIUX_PACK["dataFiles"]) + list(  # type: ignore[arg-type]
+        UIUX_PACK.get("stackFiles") or []
+    )
+    for filename in uiux_files:
         url = (
             f"https://raw.githubusercontent.com/{UIUX_PACK['repo']}/{UIUX_PACK['commit']}"
             f"/src/ui-ux-pro-max/data/{filename}"
@@ -160,7 +300,9 @@ def main() -> int:
         except Exception as exc:  # pragma: no cover - network dependent
             print(f"error: failed to fetch {url}: {exc}", file=sys.stderr)
             return 1
-        (data_dir / str(filename)).write_bytes(content)
+        target = data_dir / str(filename)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
         data_hashes[str(filename)] = {
             "sha256": hashlib.sha256(content).hexdigest(),
             "bytes": len(content),

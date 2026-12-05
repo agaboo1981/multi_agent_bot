@@ -127,6 +127,10 @@ const envSchema = z.object({
     .enum(["true", "false"])
     .default("false")
     .transform((v) => v === "true"),
+  APP_DEV_TEAM_V2_ENABLED: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((v) => v === "true"),
   GITHUB_CLIENT_ID: z
     .string()
     .trim()
