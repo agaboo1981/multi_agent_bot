@@ -38,7 +38,7 @@ class XAIProvider(BaseProvider):
     def is_configured(self) -> bool:
         return bool(self._api_key)
 
-    def _build_client(self, timeout: float = 60.0) -> Any:
+    def _build_client(self, timeout: float = 300.0) -> Any:
         if not self._api_key:
             raise ProviderError("XAI_API_KEY is not configured.", self.name)
         from openai import AsyncOpenAI
@@ -147,7 +147,7 @@ class XAIProvider(BaseProvider):
         tools: list[ToolDefinition] | None = None,
         max_output_tokens: int = 2048,
         temperature: float = 0.2,
-        timeout: float = 60.0,
+        timeout: float = 300.0,
     ) -> LLMResponse:
         client = self._build_client(timeout=timeout)
         model = model or self._default_model
@@ -226,7 +226,7 @@ class XAIProvider(BaseProvider):
         system_prompt: str = "",
         max_output_tokens: int = 2048,
         temperature: float = 0.2,
-        timeout: float = 60.0,
+        timeout: float = 300.0,
     ) -> AsyncIterator[str]:
         client = self._build_client(timeout=timeout)
         model = model or self._default_model

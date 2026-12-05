@@ -23,7 +23,7 @@ flowchart TB
 
     Orch --> Experts["Teams of Experts Engine\n(Hub-and-Spoke SOPs + Fast-Path)"]
     Orch --> Factory["Dynamic Agent Factory & Collaboration"]
-    Orch --> Gateway["Unified ModelGateway\n(OpenRouter · Gemini · Caffeine · xAI)"]
+    Orch --> Gateway["Unified ModelGateway\n(xAI · OpenRouter · Gemini · Caffeine)"]
     Orch --> Memory["SQLite WAL + Cortex FTS5 Memory"]
     Orch --> Tools["Universal MCP Hub · Box · Connectors · ContentStudio"]
     Orch --> Polyglot["Polyglot Bridge"]
@@ -45,8 +45,8 @@ flowchart TB
   - Streams concise human-readable progress milestones while preparing (no expandable chain-of-thought dropdowns, no echoed user questions, no source links or code snippet boxes in conversational replies).
   - Supports inline action buttons, file uploads/downloads, and interactive `/approve` gates.
 - **Unified `ModelGateway` & Smart Router**:
-  - Integrates **OpenRouter**, **Google Gemini**, and **Caffeine** (`https://inference.caffeine.ai`) with per-agent model persistence, token budgets, and explicit fallback notices.
-  - Optional **xAI (Grok)** support is enabled only when `XAI_API_KEY` is set; default models and fallback order are unchanged.
+  - Integrates **xAI (Grok)**, **OpenRouter**, **Google Gemini**, and **Caffeine** (`https://inference.caffeine.ai`) with per-agent model persistence, token budgets, and explicit fallback notices.
+  - The default route is **xAI Grok (`grok-4.7`)** via the xAI API (`https://api.x.ai/v1`) when `XAI_API_KEY` is set; if the key is absent, the router skips xAI and uses the other configured providers.
 - **Persistent Cortex & SQLite WAL Memory**:
   - Crash-safe SQLite WAL persistence across memory domains, `task_history`, `expert_teams`, `expert_team_runs`, `agent_messages`, `pending_approvals`, and FTS5-indexed Cortex Markdown knowledge, plus optional encrypted GitHub Gist cloud sync.
 - **Polyglot Native Acceleration**:
@@ -61,18 +61,17 @@ flowchart TB
 
 | Provider | Env var | Notes |
 | --- | --- | --- |
-| Caffeine | `ANTHROPIC_AUTH_TOKEN` | Default routed provider (`router`) |
+| xAI (Grok) | `XAI_API_KEY` | Default routed provider (`grok-4.7`); paid per-token |
+| Caffeine | `ANTHROPIC_AUTH_TOKEN` | `router` endpoint |
 | OpenRouter | `OPENROUTER_API_KEY` | Multi-model OpenAI-compatible API |
 | Google Gemini | `GEMINI_API_KEY` | Google AI Studio |
-| xAI (Grok) | `XAI_API_KEY` | Optional and paid (per-token pricing); not in the default fallback order |
 
-The xAI provider is disabled until `XAI_API_KEY` is set, and nothing changes for existing setups while the key is absent. Once the key is set and the bot restarted:
+The system supports and routes to Grok models via the xAI API (`https://api.x.ai/v1`). The default model is `grok-4.7`; set `XAI_API_KEY` (from https://console.x.ai) so Grok can be used. If the key is not set, the router skips xAI and uses the other configured providers.
 
-- With auto-routing on (the default), the router ranks configured providers by cost and capability. xAI is paid (cost tier 2), so it ranks behind the cheaper default providers even when preferred and mostly acts as a fallback. `/models <agent> xai grok-4.7` records a preference that adds a scoring bonus but does not force xAI.
-- To force an agent onto xAI, set `auto_routing_enabled: false` in `runtime_config.yaml` and then run `/models <agent> xai grok-4.7`. Note that `/models` rewrites `runtime_config.yaml` without the `auto_routing_enabled` key, so set it again after running `/models` if you need it to survive a restart.
-- You can also append `xai` to `provider_fallback_order` in `runtime_config.yaml` to make it an explicit fallback.
+- With auto-routing on (the default), the router ranks configured providers by cost and capability. The default agent preference is `xai` / `grok-4.7`, which wins for supported task types when the key is set; `/models <agent> <provider> <model>` can pin or change the preference. Existing installations keep their persisted agent model until you change it with `/models`. Note that `/models` rewrites `runtime_config.yaml` without `auto_routing_enabled`, so re-set that flag after `/models` if you need it to survive a restart.
+- To force an agent onto a specific provider, set `auto_routing_enabled: false` in `runtime_config.yaml` and then run `/models <agent> <provider> <model>`.
 
-`grok-4.7` is the only xAI model id registered by default, as listed in the [xAI models docs](https://docs.x.ai/docs/models). The provider talks to `https://api.x.ai/v1` through the OpenAI-compatible Chat Completions endpoint, which xAI documents as a legacy endpoint; the newer Responses API is not used yet. `grok-4.7` reasons by default, so long requests can exceed the default `request_timeout_seconds` (60); raise it in `runtime_config.yaml` if you see timeouts.
+`grok-4.7` is the only xAI model id registered by default, as listed in the [xAI models docs](https://docs.x.ai/docs/models). The provider talks to `https://api.x.ai/v1` through the OpenAI-compatible Chat Completions endpoint, which xAI documents as a legacy endpoint; the newer Responses API is not used yet. `grok-4.7` reasons by default, so xAI requests use a 300s default timeout (`xai_request_timeout_seconds`); raise it in `runtime_config.yaml` if reasoning calls still time out (xAI documents long timeouts, even ≥900s).
 
 ---
 
@@ -151,7 +150,7 @@ docker run -d \
 │   ├── files/                # Drive/workspace file manager
 │   ├── integrations/         # TelegramControlCentre, clean renderer, MCP, Box, Connectors
 │   ├── memory/               # SQLite WAL DatabaseManager, CortexMemoryEngine, CloudStateSync
-│   ├── providers/            # OpenRouter, Gemini, Caffeine, xAI, CLI OAuth adapters
+│   ├── providers/            # xAI, OpenRouter, Gemini, Caffeine, CLI OAuth adapters
 │   ├── skills/               # SkillManager & built-in SKILL.md domain skills
 │   └── tests/                # Offline & live verification test suites
 ├── node_worker/              # SSRF-guarded Node.js HTTP/MCP probe worker

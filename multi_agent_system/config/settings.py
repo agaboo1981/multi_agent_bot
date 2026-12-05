@@ -73,6 +73,7 @@ class SystemSettings(BaseModel):
     caffeine_default_model: str = "router"
     xai_base_url: str = "https://api.x.ai/v1"
     xai_default_model: str = "grok-4.7"
+    xai_request_timeout_seconds: float = 300.0
     box_mcp_url: str = "https://mcp.box.simular.ai/mcp"
 
     # Execution & cost limits
@@ -95,15 +96,15 @@ class SystemSettings(BaseModel):
 
     # Provider fallback order
     provider_fallback_order: list[str] = Field(
-        default_factory=lambda: ["caffeine", "openrouter", "gemini"]
+        default_factory=lambda: ["xai", "caffeine", "openrouter", "gemini"]
     )
 
     # Central Manager default model config (dynamic specialists inherit/override via ModelRouter)
     agent_configs: dict[str, AgentModelConfig] = Field(
         default_factory=lambda: {
             "manager": AgentModelConfig(
-                provider="caffeine",
-                model="router",
+                provider="xai",
+                model="grok-4.7",
                 max_output_tokens=3072,
                 temperature=0.2,
                 max_steps=10,
@@ -213,6 +214,7 @@ class SystemSettings(BaseModel):
             "caffeine_default_model": self.caffeine_default_model,
             "xai_base_url": self.xai_base_url,
             "xai_default_model": self.xai_default_model,
+            "xai_request_timeout_seconds": self.xai_request_timeout_seconds,
             "box_mcp_url": self.box_mcp_url,
             "request_timeout_seconds": self.request_timeout_seconds,
             "task_timeout_seconds": self.task_timeout_seconds,

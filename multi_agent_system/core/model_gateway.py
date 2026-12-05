@@ -36,7 +36,7 @@ class BudgetExceededError(Exception):
 
 
 class ModelGateway:
-    """Routes agent LLM requests across Gemini, OpenRouter, Caffeine, and xAI."""
+    """Routes agent LLM requests across xAI, Gemini, OpenRouter, and Caffeine."""
 
     DEFAULT_FALLBACK_MODELS: dict[str, str] = {
         "gemini": "gemini-2.5-flash",
@@ -276,6 +276,14 @@ class ModelGateway:
         temperature: float,
     ) -> LLMResponse:
         last_exc: Exception | None = None
+        timeout = (
+            max(
+                self.settings.request_timeout_seconds,
+                self.settings.xai_request_timeout_seconds,
+            )
+            if provider.name == "xai"
+            else self.settings.request_timeout_seconds
+        )
         for attempt in range(self.settings.max_retries + 1):
             try:
                 return await provider.generate(
@@ -285,7 +293,7 @@ class ModelGateway:
                     tools=tools,
                     max_output_tokens=max_output_tokens,
                     temperature=temperature,
-                    timeout=self.settings.request_timeout_seconds,
+                    timeout=timeout,
                 )
             except ProviderError as exc:
                 last_exc = exc
@@ -326,10 +334,17 @@ class ModelGateway:
             if allowed_providers
             else None
         )
+        registry_models = self.router.list_models(active_only=False)
+        now = time.time()
+        cooling_down = {
+            (prof.provider.lower(), prof.model_id)
+            for prof in registry_models
+            if prof.cooldown_until > now
+        }
         cost_tier_by_model: dict[tuple[str, str], int] = (
             {
                 (prof.provider.lower(), prof.model_id): prof.cost_tier
-                for prof in self.router.list_models(active_only=False)
+                for prof in registry_models
             }
             if max_cost_tier is not None
             else {}
@@ -357,16 +372,31 @@ class ModelGateway:
             and not self.settings.auto_routing_enabled
         )
         if explicit_override:
-            if _is_policy_allowed(cfg.provider, cfg.model):
+            primary_cooling = (cfg.provider.lower(), cfg.model) in cooling_down
+            if (
+                cfg.provider in configured_set
+                and not primary_cooling
+                and _is_policy_allowed(cfg.provider, cfg.model)
+            ):
                 candidates.append((cfg.provider, cfg.model, 128000))
-            for fb_name in self.settings.provider_fallback_order:
-                fb_mod = self.DEFAULT_FALLBACK_MODELS.get(fb_name, "router")
-                if (
-                    fb_name != cfg.provider
-                    and fb_name in self.providers
-                    and _is_policy_allowed(fb_name, fb_mod)
-                ):
-                    candidates.append((fb_name, fb_mod, 128000))
+            # Healthy fallbacks first, then cooled-down providers as a last resort.
+            for allow_cooling in (False, True):
+                for fb_name in self.settings.provider_fallback_order:
+                    fb_mod = self.DEFAULT_FALLBACK_MODELS.get(fb_name, "router")
+                    is_cooling = (fb_name.lower(), fb_mod) in cooling_down
+                    if (
+                        fb_name != cfg.provider
+                        and fb_name in configured_set
+                        and is_cooling == allow_cooling
+                        and _is_policy_allowed(fb_name, fb_mod)
+                    ):
+                        candidates.append((fb_name, fb_mod, 128000))
+            if (
+                cfg.provider in configured_set
+                and primary_cooling
+                and _is_policy_allowed(cfg.provider, cfg.model)
+            ):
+                candidates.append((cfg.provider, cfg.model, 128000))
         else:
             pref_prov = None if cfg.provider == "auto" else cfg.provider
             pref_mod = None if cfg.model == "auto" else cfg.model
@@ -385,6 +415,7 @@ class ModelGateway:
             if (
                 pref_prov
                 and pref_mod
+                and pref_prov in configured_set
                 and (pref_prov, pref_mod) not in [(p, m) for p, m, _ in candidates]
                 and _is_policy_allowed(pref_prov, pref_mod)
             ):
@@ -411,8 +442,9 @@ class ModelGateway:
         for idx, (prov_name, model_name, ctx_win) in enumerate(candidates):
             provider = self.providers.get(prov_name)
             if provider is None or not provider.is_configured():
-                reason = f"{prov_name} is not configured"
-                failure_reasons.append(reason)
+                # Missing credentials are not a provider failure: skip silently so an
+                # unconfigured default (e.g. xAI without XAI_API_KEY) does not trigger
+                # fallback notices or warning spam.
                 continue
 
             max_out = min(cfg.max_output_tokens, max(512, classification.recommended_max_output))
@@ -455,6 +487,8 @@ class ModelGateway:
                 failure_reasons.append(f"{prov_name} ({model_name}): {safe_err}")
                 logger.warning("Provider %s (%s) failed for %s: %s", prov_name, model_name, agent_name, safe_err)
 
+        if not failure_reasons:
+            failure_reasons.append("no configured provider was available")
         raise ProviderError(
             "All configured AI providers failed: " + " | ".join(failure_reasons),
             provider=primary_name,

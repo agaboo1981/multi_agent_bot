@@ -1,4 +1,4 @@
-"""AI provider integrations (OpenRouter, Google Gemini, Caffeine, xAI)."""
+"""AI provider integrations (xAI, OpenRouter, Google Gemini, Caffeine)."""
 
 from multi_agent_system.providers.base import (
     BaseProvider,

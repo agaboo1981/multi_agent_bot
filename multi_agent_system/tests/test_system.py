@@ -167,7 +167,7 @@ async def test_1_providers_and_explicit_fallback(tmp_path: Path, monkeypatch: py
         assert statuses["openrouter"][0] is True
         assert statuses["gemini"][0] is True
 
-        # Manager defaults to caffeine -> must explicitly fall back to openrouter and report it
+        # Manager prefers xAI (not registered here) -> caffeine 429 must fall back to openrouter and report it
         resp = await gateway.generate_for_agent(
             agent_name="manager",
             messages=[LLMMessage(role="user", content="Hello")],
